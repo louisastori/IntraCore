@@ -68,6 +68,12 @@ Compiler l’application et ses dépendances à partir de `Cargo.lock`.
 cargo build --locked
 ```
 
+Pour placer l’exécutable de développement à la racine du dépôt, utiliser cette commande depuis `frontend/` après la compilation. Ensuite, ouvrir `IntraCore.exe` depuis l’Explorateur Windows.
+
+```powershell
+Copy-Item -LiteralPath 'target/debug/intracore-desktop.exe' -Destination '../IntraCore.exe'
+```
+
 eframe ouvre la fenêtre native, fournit egui pour le rendu de l’interface et utilise le moteur Glow. La fonctionnalité AccessKit expose l’interface aux outils d’accessibilité du système.
 
 Dans une session graphique Windows, lancer l’application depuis `frontend/` avec le backend arrêté. Vérifier que la fenêtre « IntraCore » s’ouvre et répond, puis la fermer et vérifier que `$LASTEXITCODE` vaut `0`.

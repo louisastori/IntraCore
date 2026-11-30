@@ -1,12 +1,12 @@
 # IntraCore — Feuille de route
 
-**2/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-setup-testing-infrastructure/tasks.md)
+**3/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-define-domain-models/tasks.md)
 
-## Phase 01 — Fondations techniques (2/5)
+## Phase 01 — Fondations techniques (3/5)
 
 - [x] Initialisation de l’architecture Python et Rust — `initialize-project`
 - [x] Infrastructure de tests et qualité du code — `setup-testing-infrastructure`
-- [ ] Modèles de données communs — `define-domain-models`
+- [x] Modèles de données communs — `define-domain-models`
 - [ ] API REST et WebSocket — `implement-api-communication`
 - [ ] Structure graphique principale — `create-desktop-ui-shell`
 
@@ -72,3 +72,7 @@
 - Détecter les collisions et les blocages simulés.
 
 Le bras robotisé fonctionnel et la palettisation intelligente sont prévus après ce MVP.
+
+## Livraison Windows
+
+La version livrée doit démarrer depuis un exécutable IntraCore sur un PC Windows x64 sans installation préalable de Python, uv ou Rust. Le package doit inclure le runtime Python et les dépendances du backend. La recette vérifie le lancement depuis l’exécutable sur un environnement Windows sans outils de développement.
