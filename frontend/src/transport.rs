@@ -11,6 +11,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::layout::SiteLayout;
+use crate::racks::{RackParameters, RackPattern, SiteRacks};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -84,6 +85,49 @@ impl WarehouseClient {
         .await
     }
 
+    pub async fn fetch_racks(&self, site_id: &str) -> Result<SiteRacks, String> {
+        let url = self.sites_url(&[site_id, "rack-patterns"])?;
+        send_json(self.http.get(url), "La liste des racks est invalide.").await
+    }
+
+    pub async fn preview_racks(
+        &self,
+        site_id: &str,
+        zone_id: &str,
+        parameters: &RackParameters,
+    ) -> Result<RackPattern, String> {
+        let url = self.sites_url(&[site_id, "rack-patterns", zone_id, "preview"])?;
+        send_json(
+            self.http.post(url).json(parameters),
+            INVALID_RACK_PARAMETERS,
+        )
+        .await
+    }
+
+    pub async fn save_racks(
+        &self,
+        site_id: &str,
+        zone_id: &str,
+        parameters: &RackParameters,
+    ) -> Result<RackPattern, String> {
+        let url = self.sites_url(&[site_id, "rack-patterns", zone_id])?;
+        send_json(self.http.put(url).json(parameters), INVALID_RACK_PARAMETERS).await
+    }
+
+    pub async fn remove_racks(&self, site_id: &str, zone_id: &str) -> Result<(), String> {
+        let url = self.sites_url(&[site_id, "rack-patterns", zone_id])?;
+        let response = self
+            .http
+            .delete(url)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        Err(response_error(response, INVALID_RACK_PARAMETERS).await)
+    }
+
     fn sites_url(&self, segments: &[&str]) -> Result<reqwest::Url, String> {
         let base = format!("http://{}/api/v1/sites", self.address);
         let mut url = reqwest::Url::parse(&base).map_err(|error| error.to_string())?;
@@ -94,6 +138,9 @@ impl WarehouseClient {
     }
 }
 
+const INVALID_RACK_PARAMETERS: &str =
+    "Vérifie les dimensions positives, les écarts, les décalages et l’ordre des niveaux.";
+
 async fn send_json<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
     invalid_message: &str,
@@ -103,15 +150,20 @@ async fn send_json<T: DeserializeOwned>(
     if status.is_success() {
         return response.json().await.map_err(|error| error.to_string());
     }
+    Err(response_error(response, invalid_message).await)
+}
+
+async fn response_error(response: reqwest::Response, invalid_message: &str) -> String {
+    let status = response.status();
     let body = response.json::<serde_json::Value>().await.ok();
     let detail = body.as_ref().and_then(|body| body.get("detail"));
     if let Some(message) = detail.and_then(serde_json::Value::as_str) {
-        return Err(message.to_owned());
+        return message.to_owned();
     }
     if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-        return Err(invalid_message.to_owned());
+        return invalid_message.to_owned();
     }
-    Err(format!("La requête a échoué ({status})."))
+    format!("La requête a échoué ({status}).")
 }
 
 pub struct SnapshotStream {

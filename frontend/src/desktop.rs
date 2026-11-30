@@ -2,6 +2,7 @@ mod editor;
 mod launcher;
 mod layout_editor;
 mod network;
+mod rack_editor;
 mod view;
 
 use eframe::egui::{self, ViewportBuilder};
@@ -13,6 +14,7 @@ use editor::SiteEditor;
 use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
 use network::{BackendCommand, BackendEvent, BackendMonitor};
+use rack_editor::{RackOperation, RackRequest, RackWorkspace};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -143,6 +145,70 @@ struct Workspace {
     layout_editor: Option<LayoutEditor>,
     layout_loading: bool,
     layout_error: Option<String>,
+    layout_sequence: u64,
+    site_requested: bool,
+    racks: RackWorkspace,
+}
+
+impl Workspace {
+    fn send_rack_request(&mut self, request: RackRequest) {
+        let sequence = request.sequence;
+        if self
+            .monitor
+            .commands
+            .send(BackendCommand::Racks(request))
+            .is_err()
+        {
+            self.racks
+                .receive(sequence, Err("Le backend est indisponible.".into()));
+        }
+    }
+
+    fn request_racks(&mut self) {
+        if let Some(request) = self.racks.begin(RackOperation::List) {
+            self.send_rack_request(request);
+        }
+    }
+
+    fn request_layout(&mut self, id: String, edit: bool) {
+        self.layout_sequence += 1;
+        self.layout_error = None;
+        let command = BackendCommand::LoadLayout {
+            sequence: self.layout_sequence,
+            id,
+            edit,
+        };
+        let sent = self.monitor.commands.send(command).is_ok();
+        self.layout_loading = edit && sent;
+        if !sent {
+            self.layout_error = Some("Le backend est indisponible.".to_owned());
+        }
+    }
+
+    fn synchronize_site(&mut self) {
+        let id = self.state.site().map(|site| site.id.clone());
+        if self.racks.select_site(id.as_deref()) {
+            self.layout_sequence += 1;
+            self.saved_layout = None;
+            self.layout_editor = None;
+            self.layout_loading = false;
+            self.layout_error = None;
+            self.site_requested = false;
+        }
+        if !matches!(self.connection, ConnectionStatus::Available) {
+            self.site_requested = false;
+        } else if !self.site_requested
+            && let Some(id) = id
+        {
+            self.site_requested = true;
+            if self.layout_editor.is_none() && !self.layout_loading {
+                self.request_layout(id, false);
+            }
+            if !self.racks.busy() {
+                self.request_racks();
+            }
+        }
+    }
 }
 
 impl eframe::App for Workspace {
@@ -165,13 +231,18 @@ impl eframe::App for Workspace {
                     }
                     self.state.select_site(&id);
                     self.editor = None;
+                    self.synchronize_site();
                 }
                 BackendEvent::SiteSaveFailed(error) => {
                     if let Some(editor) = &mut self.editor {
                         editor.show_failure(error);
                     }
                 }
-                BackendEvent::LayoutLoaded(result) => {
+                BackendEvent::LayoutLoaded {
+                    sequence,
+                    edit,
+                    result,
+                } if sequence == self.layout_sequence => {
                     self.layout_loading = false;
                     match result {
                         Ok(layout)
@@ -180,34 +251,48 @@ impl eframe::App for Workspace {
                                 .site()
                                 .is_some_and(|site| site.id == layout.site_id) =>
                         {
-                            self.saved_layout = Some(layout.clone());
-                            self.layout_editor = Some(LayoutEditor::new(layout));
+                            if edit {
+                                self.layout_editor = Some(LayoutEditor::new(layout.clone()));
+                            }
+                            self.saved_layout = Some(layout);
                         }
                         Ok(_) => {}
                         Err(error) => self.layout_error = Some(error),
                     }
                 }
-                BackendEvent::LayoutSaved(result) => match result {
-                    Ok(layout) => {
-                        self.saved_layout = Some(layout);
-                        self.layout_editor = None;
-                    }
-                    Err(error) => {
-                        if let Some(editor) = &mut self.layout_editor {
-                            editor.fail(error);
+                BackendEvent::LayoutSaved { sequence, result }
+                    if sequence == self.layout_sequence =>
+                {
+                    match result {
+                        Ok(layout) => {
+                            self.saved_layout = Some(layout);
+                            self.layout_editor = None;
+                            self.request_racks();
+                        }
+                        Err(error) => {
+                            if let Some(editor) = &mut self.layout_editor {
+                                editor.fail(error);
+                            }
                         }
                     }
-                },
+                }
+                BackendEvent::Racks { sequence, result } => self.racks.receive(sequence, result),
+                BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
+        self.synchronize_site();
 
         if let Some(editor) = &mut self.layout_editor {
             match editor.show(ui.ctx()) {
                 Some(LayoutAction::Save(plan)) => {
+                    self.layout_sequence += 1;
                     if self
                         .monitor
                         .commands
-                        .send(BackendCommand::SaveLayout(plan))
+                        .send(BackendCommand::SaveLayout {
+                            sequence: self.layout_sequence,
+                            plan,
+                        })
                         .is_err()
                     {
                         editor.fail("Le backend est indisponible.".to_owned());
@@ -216,6 +301,11 @@ impl eframe::App for Workspace {
                 Some(LayoutAction::Cancel) => self.layout_editor = None,
                 None => {}
             }
+        }
+        if let Some(plan) = &self.saved_layout
+            && let Some(request) = self.racks.show(ui.ctx(), plan)
+        {
+            self.send_rack_request(request);
         }
         let layout = self
             .layout_editor
@@ -231,19 +321,21 @@ impl eframe::App for Workspace {
                 plan: layout,
                 editing: self.layout_editor.is_some(),
                 loading: self.layout_loading,
-                error: self.layout_error.as_deref(),
+                error: self.layout_error.as_deref().or(self.racks.error.as_deref()),
+                racks: &self.racks.patterns,
+                preview: self.racks.preview(),
+                racks_busy: self.racks.busy(),
             },
         );
-        if let Some(site_id) = open_layout {
-            self.layout_error = None;
-            self.layout_loading = self
-                .monitor
-                .commands
-                .send(BackendCommand::LoadLayout(site_id))
-                .is_ok();
-            if !self.layout_loading {
-                self.layout_error = Some("Le backend est indisponible.".to_owned());
+        self.synchronize_site();
+        match open_layout {
+            Some(view::PlanAction::EditLayout(id)) => self.request_layout(id, true),
+            Some(view::PlanAction::EditRacks) => {
+                if let Some(layout) = &self.saved_layout {
+                    self.racks.open(layout);
+                }
             }
+            None => {}
         }
         if let Some(editor) = &mut self.editor {
             let command = editor.show(ui.ctx());
@@ -285,6 +377,9 @@ pub fn launch() -> eframe::Result {
                 layout_editor: None,
                 layout_loading: false,
                 layout_error: None,
+                layout_sequence: 0,
+                site_requested: false,
+                racks: RackWorkspace::default(),
             }))
         }),
     );

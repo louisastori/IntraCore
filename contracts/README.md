@@ -48,3 +48,16 @@ Les deux écritures utilisent la forme `SiteDefinition`. Le backend publie l’i
 `GET /api/v1/sites/{site_id}/layout` et `PUT /api/v1/sites/{site_id}/layout` utilisent un document `SiteLayout` avec `schema_version` égal à `"1"`, `site_id` et le tableau `elements`. Chaque zone contient `id`, `kind`, `x_m`, `y_m`, `length_m` et `width_m`. Le coin bas gauche reprend le repère du site. Les catégories sont `receiving`, `dispatch`, `rack_area` et `obstacle`.
 
 Les plans sont enregistrés dans le dossier `sites-v1-layouts/` à côté du fichier `sites-v1.json`. Un site sans plan enregistré retourne un tableau vide. Le backend refuse les zones hors du périmètre et les redimensionnements qui couperaient une zone sauvegardée.
+
+### Implantations de racks
+
+Toutes les routes d’implantation partent de `/api/v1/sites/{site_id}/rack-patterns`.
+
+- `GET` renvoie `schema_version`, `site_id` et le tableau `patterns`.
+- `POST /{zone_id}/preview` calcule l’implantation à partir des cotes envoyées. La prévisualisation laisse les configurations enregistrées intactes.
+- `PUT /{zone_id}` recalcule et enregistre l’implantation. La prévisualisation et la sauvegarde renvoient `site_id`, `zone_id`, `parameters` et `bays`.
+- `DELETE /{zone_id}` retire la configuration d’une zone existante et retourne HTTP `204`.
+
+Les paramètres comprennent `orientation` (`x` ou `y`), `rows`, `bays_per_row`, `bay_length_m`, `bay_depth_m`, `bay_gap_m`, `row_gap_m`, `offset_x_m`, `offset_y_m` et `level_heights_m`. Chaque travée contient un identifiant, des coordonnées et des dimensions au sol, et ses `levels`. Un niveau fournit `id`, `height_m` et `role` (`picking` pour N0, `reserve` pour les autres).
+
+Les paramètres v1 sont stockés dans `sites-v1-racks/`, à côté du fichier de sites. Les cotes invalides renvoient HTTP `422`, les conflits géométriques HTTP `409` et les sites ou zones inexistants HTTP `404`. Le backend accepte jusqu’à 10 000 emplacements par site.

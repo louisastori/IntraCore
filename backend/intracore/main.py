@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from intracore.layout import LayoutFiles, layout_router
+from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.site_management import SnapshotFile, site_router
 from intracore.transport import SnapshotStore, snapshot_router
 
@@ -37,10 +38,12 @@ def create_app(
     application.include_router(snapshot_router(state))
     if repository is not None:
         layouts = LayoutFiles(repository.path)
+        racks = RackPatternFiles(repository.path, layouts)
         application.include_router(
-            site_router(state, repository, layouts.validate_resize)
+            site_router(state, repository, racks.validate_resize)
         )
-        application.include_router(layout_router(state, layouts))
+        application.include_router(layout_router(state, layouts, racks.validate_plan))
+        application.include_router(rack_patterns_router(state, layouts, racks))
     return application
 
 

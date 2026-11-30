@@ -1,6 +1,7 @@
 """Plan métrique indépendant de l’instantané de flotte."""
 
 import math
+from collections.abc import Callable
 from enum import StrEnum
 from http import HTTPStatus
 from pathlib import Path
@@ -10,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from intracore.domain import Identifier, PositiveMeters, SiteDefinition
+from intracore.site_management import require_site
 from intracore.storage import write_json_atomic
 from intracore.transport import SnapshotStore
 
@@ -83,31 +85,21 @@ class LayoutFiles:
             self.directory / f"{layout.site_id}.json", layout.model_dump_json(indent=2)
         )
 
-    def validate_resize(self, site: SiteDefinition) -> None:
-        zone = self.read(site).outside_site(site)
-        if zone is not None:
-            raise HTTPException(
-                HTTPStatus.CONFLICT,
-                f"Le redimensionnement couperait la zone {zone.id}.",
-            )
 
-
-def layout_router(store: SnapshotStore, repository: LayoutFiles) -> APIRouter:
+def layout_router(
+    store: SnapshotStore,
+    repository: LayoutFiles,
+    validate_change: Callable[[SiteDefinition, SiteLayout], None],
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sites")
-
-    def find_site(site_id: str) -> SiteDefinition:
-        for site in store.current()[1].sites:
-            if site.id == site_id:
-                return site
-        raise HTTPException(HTTPStatus.NOT_FOUND, "Site introuvable.")
 
     @router.get("/{site_id}/layout")
     async def get_layout(site_id: str) -> SiteLayout:
-        return repository.read(find_site(site_id))
+        return repository.read(require_site(store, site_id))
 
     @router.put("/{site_id}/layout")
     async def update_layout(site_id: str, plan: SiteLayout) -> SiteLayout:
-        site = find_site(site_id)
+        site = require_site(store, site_id)
         if plan.site_id != site.id:
             raise HTTPException(
                 HTTPStatus.CONFLICT, "Le plan correspond à un autre site."
@@ -119,6 +111,7 @@ def layout_router(store: SnapshotStore, repository: LayoutFiles) -> APIRouter:
                 f"La zone {zone.id} dépasse le périmètre du site.",
             )
         try:
+            validate_change(site, plan)
             repository.save(plan)
         except OSError as error:
             raise HTTPException(

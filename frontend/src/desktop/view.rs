@@ -5,6 +5,7 @@ use eframe::egui::{
 
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
 use crate::layout::{LayoutKind, SiteLayout};
+use crate::racks::RackPattern;
 
 use super::editor::SiteEditor;
 use super::{ConnectionStatus, DesktopState, Source};
@@ -37,6 +38,14 @@ pub struct LayoutView<'a> {
     pub editing: bool,
     pub loading: bool,
     pub error: Option<&'a str>,
+    pub racks: &'a [RackPattern],
+    pub preview: Option<&'a RackPattern>,
+    pub racks_busy: bool,
+}
+
+pub enum PlanAction {
+    EditLayout(String),
+    EditRacks,
 }
 
 pub fn show(
@@ -45,7 +54,7 @@ pub fn show(
     connection: ConnectionStatus,
     editor: &mut Option<SiteEditor>,
     layout: LayoutView<'_>,
-) -> Option<String> {
+) -> Option<PlanAction> {
     let mut site_to_open = None;
     egui::Panel::top("workspace_header")
         .frame(panel(SURFACE))
@@ -62,7 +71,7 @@ pub fn show(
         .show(ui, |ui| inspector(ui, state));
     egui::CentralPanel::default()
         .frame(panel(BACKGROUND))
-        .show(ui, |ui| supervision(ui, state, connection, layout.plan));
+        .show(ui, |ui| supervision(ui, state, connection, &layout));
     site_to_open
 }
 
@@ -101,7 +110,7 @@ fn site_list(
     connection: ConnectionStatus,
     editor: &mut Option<SiteEditor>,
     layout: &LayoutView<'_>,
-) -> Option<String> {
+) -> Option<PlanAction> {
     ui.heading("Sites");
     ui.add_space(10.0);
     let mut selected = None;
@@ -123,7 +132,8 @@ fn site_list(
     let available = matches!(connection, ConnectionStatus::Available)
         && editor.is_none()
         && !layout.editing
-        && !layout.loading;
+        && !layout.loading
+        && !layout.racks_busy;
     if ui
         .add_enabled(available, egui::Button::new("Créer un site"))
         .clicked()
@@ -151,7 +161,19 @@ fn site_list(
             )
             .clicked()
     {
-        return Some(site.id.clone());
+        return Some(PlanAction::EditLayout(site.id.clone()));
+    }
+    if let Some(plan) = layout.plan
+        && state.site_id.as_deref() == Some(&plan.site_id)
+        && plan
+            .elements
+            .iter()
+            .any(|zone| zone.kind == LayoutKind::RackArea)
+        && ui
+            .add_enabled(available, egui::Button::new("Configurer les racks"))
+            .clicked()
+    {
+        return Some(PlanAction::EditRacks);
     }
     None
 }
@@ -199,7 +221,7 @@ fn supervision(
     ui: &mut Ui,
     state: &mut DesktopState,
     connection: ConnectionStatus,
-    layout: Option<&SiteLayout>,
+    layout: &LayoutView<'_>,
 ) {
     let Some(site) = state.site() else {
         ui.heading("Plan d’entrepôt");
@@ -225,6 +247,15 @@ fn supervision(
     ui.horizontal(|ui| {
         ui.colored_label(CYAN, "Catégorie 1B");
         ui.colored_label(AMBER, "Catégorie 5");
+        let rack_count: usize = layout
+            .racks
+            .iter()
+            .filter(|pattern| pattern.site_id == site.id)
+            .map(|pattern| pattern.bays.len())
+            .sum();
+        if rack_count > 0 {
+            ui.label(format!("{rack_count} travée(s) enregistrée(s)"));
+        }
         if state.source() == Source::Backend && matches!(connection, ConnectionStatus::Unavailable)
         {
             ui.label(RichText::new("Dernier état reçu").color(MUTED));
@@ -237,7 +268,7 @@ fn supervision(
         site,
         state.vehicles(),
         state.vehicle_id.as_deref(),
-        layout.filter(|layout| layout.site_id == site.id),
+        layout,
     );
     if let Some(id) = selected {
         state.select_vehicle(&id);
@@ -249,7 +280,7 @@ fn show_map<'a>(
     site: &SiteDefinition,
     vehicles: impl Iterator<Item = &'a VehicleState>,
     selected_vehicle: Option<&str>,
-    layout: Option<&SiteLayout>,
+    layout: &LayoutView<'_>,
 ) -> Option<String> {
     let available = Vec2::new(
         ui.available_width().max(1.0),
@@ -292,7 +323,7 @@ fn show_map<'a>(
             plan.bottom() - plan.height() * (y / site.dimensions.width_m) as f32,
         )
     };
-    if let Some(layout) = layout {
+    if let Some(layout) = layout.plan.filter(|layout| layout.site_id == site.id) {
         let zone_painter = painter.with_clip_rect(plan);
         for zone in &layout.elements {
             let bottom_left = project(zone.x_m, zone.y_m);
@@ -322,6 +353,35 @@ fn show_map<'a>(
                 FontId::monospace(11.0),
                 color,
             );
+        }
+    }
+    let preview = layout.preview.filter(|pattern| pattern.site_id == site.id);
+    let rack_painter = painter.with_clip_rect(plan);
+    for pattern in layout
+        .racks
+        .iter()
+        .filter(|pattern| {
+            pattern.site_id == site.id
+                && preview.is_none_or(|draft| draft.zone_id != pattern.zone_id)
+        })
+        .chain(preview)
+    {
+        let color = if preview.is_some_and(|draft| draft.zone_id == pattern.zone_id) {
+            Color32::from_rgb(206, 214, 119)
+        } else {
+            Color32::from_rgb(141, 168, 255)
+        };
+        for bay in &pattern.bays {
+            let bottom_left = project(bay.x_m, bay.y_m);
+            let top_right = project(bay.x_m + bay.length_m, bay.y_m + bay.width_m);
+            let rect = Rect::from_min_max(
+                Pos2::new(bottom_left.x, top_right.y),
+                Pos2::new(top_right.x, bottom_left.y),
+            );
+            if rect.is_finite() && rect.is_positive() {
+                rack_painter.rect_filled(rect, 0.0, color.gamma_multiply(0.55));
+                rack_painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+            }
         }
     }
 

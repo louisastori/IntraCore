@@ -10,6 +10,7 @@ use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
 
 use super::launcher::BackendTarget;
+use super::rack_editor::{RackOperation, RackRequest, RackResult};
 
 pub enum BackendEvent {
     Snapshot(WarehouseSnapshot),
@@ -20,14 +21,33 @@ pub enum BackendEvent {
         created: bool,
     },
     SiteSaveFailed(String),
-    LayoutLoaded(Result<SiteLayout, String>),
-    LayoutSaved(Result<SiteLayout, String>),
+    LayoutLoaded {
+        sequence: u64,
+        edit: bool,
+        result: Result<SiteLayout, String>,
+    },
+    LayoutSaved {
+        sequence: u64,
+        result: Result<SiteLayout, String>,
+    },
+    Racks {
+        sequence: u64,
+        result: Result<RackResult, String>,
+    },
 }
 
 pub enum BackendCommand {
     SaveSite(SiteCommand),
-    LoadLayout(String),
-    SaveLayout(SiteLayout),
+    LoadLayout {
+        sequence: u64,
+        id: String,
+        edit: bool,
+    },
+    SaveLayout {
+        sequence: u64,
+        plan: SiteLayout,
+    },
+    Racks(RackRequest),
 }
 
 pub struct BackendMonitor {
@@ -133,15 +153,47 @@ async fn handle_commands(
                     Err(error) => BackendEvent::SiteSaveFailed(error),
                 }
             }
-            BackendCommand::LoadLayout(id) => {
-                BackendEvent::LayoutLoaded(client.fetch_layout(&id).await)
-            }
-            BackendCommand::SaveLayout(plan) => {
-                BackendEvent::LayoutSaved(client.save_layout(&plan).await)
+            BackendCommand::LoadLayout { sequence, id, edit } => BackendEvent::LayoutLoaded {
+                result: client.fetch_layout(&id).await,
+                sequence,
+                edit,
+            },
+            BackendCommand::SaveLayout { sequence, plan } => BackendEvent::LayoutSaved {
+                sequence,
+                result: client.save_layout(&plan).await,
+            },
+            BackendCommand::Racks(request) => {
+                let result = handle_racks(client, &request.site_id, request.operation).await;
+                BackendEvent::Racks {
+                    sequence: request.sequence,
+                    result,
+                }
             }
         };
         if !send(sender, context, event) {
             return;
+        }
+    }
+}
+
+async fn handle_racks(
+    client: &WarehouseClient,
+    site: &str,
+    operation: RackOperation,
+) -> Result<RackResult, String> {
+    match operation {
+        RackOperation::List => client.fetch_racks(site).await.map(RackResult::Listed),
+        RackOperation::Preview(zone, parameters) => client
+            .preview_racks(site, &zone, &parameters)
+            .await
+            .map(RackResult::Preview),
+        RackOperation::Save(zone, parameters) => client
+            .save_racks(site, &zone, &parameters)
+            .await
+            .map(RackResult::Saved),
+        RackOperation::Remove(zone) => {
+            client.remove_racks(site, &zone).await?;
+            Ok(RackResult::Removed(zone))
         }
     }
 }

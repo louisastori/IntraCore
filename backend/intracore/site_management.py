@@ -12,6 +12,13 @@ from intracore.storage import write_json_atomic
 from intracore.transport import SnapshotStore
 
 
+def require_site(store: SnapshotStore, site_id: str) -> SiteDefinition:
+    for site in store.current()[1].sites:
+        if site.id == site_id:
+            return site
+    raise HTTPException(HTTPStatus.NOT_FOUND, "Site introuvable.")
+
+
 class SnapshotFile:
     def __init__(self, path: Path, demo: Path) -> None:
         self.path = path
