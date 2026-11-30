@@ -26,3 +26,11 @@ if ($LASTEXITCODE -ne 0) { throw "La génération du schéma a échoué." }
     [Text.UTF8Encoding]::new($false)
 )
 ```
+
+## Transport local
+
+- `GET /api/v1/snapshot` retourne l’instantané v1 courant. Le backend démarre avec des listes vides si aucun état initial n’est fourni.
+- `ws://127.0.0.1:8000/api/v1/snapshot/stream` envoie un instantané JSON texte à la connexion, puis le dernier état observé à chaque publication côté backend.
+- `GET /health` vérifie la disponibilité du processus.
+
+Le backend utilise FastAPI, Uvicorn et `websockets`. Le module Rust `transport` utilise Reqwest pour REST, Tokio et tokio-tungstenite pour le WebSocket, et futures-util pour lire les trames asynchrones.

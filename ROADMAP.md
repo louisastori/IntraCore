@@ -1,13 +1,13 @@
 # IntraCore — Feuille de route
 
-**3/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-define-domain-models/tasks.md)
+**4/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-implement-api-communication/tasks.md)
 
-## Phase 01 — Fondations techniques (3/5)
+## Phase 01 — Fondations techniques (4/5)
 
 - [x] Initialisation de l’architecture Python et Rust — `initialize-project`
 - [x] Infrastructure de tests et qualité du code — `setup-testing-infrastructure`
 - [x] Modèles de données communs — `define-domain-models`
-- [ ] API REST et WebSocket — `implement-api-communication`
+- [x] API REST et WebSocket — `implement-api-communication`
 - [ ] Structure graphique principale — `create-desktop-ui-shell`
 
 ## Phase 02 — Configuration multisite (0/5)
@@ -64,6 +64,7 @@
 
 ## Premier MVP
 
+- Ouvrir au premier lancement un entrepôt fictif de démonstration et permettre sa modification.
 - Créer un entrepôt de dimensions personnalisées et générer ses racks et ses allées.
 - Ajouter des chariots Jungheinrich, simuler leurs déplacements et afficher leur position et leur orientation en temps réel.
 - Appliquer la navigation en serpent aux 1B et autoriser la circulation bidirectionnelle des 5.
