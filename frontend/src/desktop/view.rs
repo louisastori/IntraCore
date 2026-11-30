@@ -1,0 +1,260 @@
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, Vec2,
+};
+
+use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
+
+use super::{ConnectionStatus, DesktopState, Source};
+
+const BACKGROUND: Color32 = Color32::from_rgb(11, 19, 38);
+const SURFACE: Color32 = Color32::from_rgb(19, 27, 46);
+const RAISED: Color32 = Color32::from_rgb(34, 42, 61);
+const INK: Color32 = Color32::from_rgb(218, 226, 253);
+const MUTED: Color32 = Color32::from_rgb(157, 171, 201);
+const EDGE: Color32 = Color32::from_rgb(53, 67, 92);
+const CYAN: Color32 = Color32::from_rgb(76, 215, 246);
+const AMBER: Color32 = Color32::from_rgb(255, 185, 95);
+
+pub fn configure(context: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BACKGROUND;
+    visuals.override_text_color = Some(INK);
+    visuals.selection.bg_fill = Color32::from_rgb(35, 76, 126);
+    visuals.widgets.inactive.weak_bg_fill = RAISED;
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(44, 58, 84);
+    context.set_visuals(visuals);
+}
+
+fn panel(fill: Color32) -> Frame {
+    Frame::new().fill(fill).inner_margin(Margin::same(16))
+}
+
+pub fn show(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+    egui::Panel::top("workspace_header")
+        .frame(panel(SURFACE))
+        .show(ui, |ui| header(ui, state, connection));
+    egui::Panel::left("sites")
+        .exact_size(224.0)
+        .frame(panel(SURFACE))
+        .show(ui, |ui| site_list(ui, state));
+    egui::Panel::right("inspector")
+        .exact_size(268.0)
+        .frame(panel(SURFACE))
+        .show(ui, |ui| inspector(ui, state));
+    egui::CentralPanel::default()
+        .frame(panel(BACKGROUND))
+        .show(ui, |ui| supervision(ui, state, connection));
+}
+
+fn header(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("IntraCore").size(22.0).strong().color(CYAN));
+        ui.separator();
+        ui.label(RichText::new("Supervision").strong());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (status, color) = match connection {
+                ConnectionStatus::Checking => ("Connexion au backend…", MUTED),
+                ConnectionStatus::Available => ("Backend connecté", CYAN),
+                ConnectionStatus::Unavailable => ("Backend indisponible", AMBER),
+            };
+            ui.label(RichText::new(status).color(color));
+            ui.separator();
+            if ui
+                .selectable_label(state.source() == Source::Backend, "Données du backend")
+                .clicked()
+            {
+                state.select_source(Source::Backend);
+            }
+            if ui
+                .selectable_label(state.source() == Source::Demo, "Démonstration")
+                .clicked()
+            {
+                state.select_source(Source::Demo);
+            }
+        });
+    });
+}
+
+fn site_list(ui: &mut Ui, state: &mut DesktopState) {
+    ui.heading("Sites");
+    ui.add_space(10.0);
+    let mut selected = None;
+    if let Some(snapshot) = state.snapshot() {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for site in &snapshot.sites {
+                let active = state.site_id.as_deref() == Some(site.id.as_str());
+                if ui.selectable_label(active, &site.name).clicked() {
+                    selected = Some(site.id.clone());
+                }
+                ui.add_space(4.0);
+            }
+        });
+    }
+    if let Some(id) = selected {
+        state.select_site(&id);
+    }
+}
+
+fn inspector(ui: &mut Ui, state: &mut DesktopState) {
+    ui.heading("Flotte");
+    ui.add_space(10.0);
+    let mut selected = None;
+    let mut has_vehicles = false;
+    egui::ScrollArea::vertical()
+        .max_height(230.0)
+        .show(ui, |ui| {
+            for vehicle in state.vehicles() {
+                has_vehicles = true;
+                let active = state.vehicle_id.as_deref() == Some(vehicle.id.as_str());
+                let label = RichText::new(format!("{}  {}", vehicle.category.code(), vehicle.id))
+                    .color(vehicle_color(vehicle.category));
+                if ui.selectable_label(active, label).clicked() {
+                    selected = Some(vehicle.id.clone());
+                }
+            }
+        });
+    if let Some(id) = selected {
+        state.select_vehicle(&id);
+    }
+    if !has_vehicles {
+        ui.label(RichText::new("Aucun véhicule sur ce site").color(MUTED));
+    }
+    if let Some(vehicle) = state.vehicle() {
+        ui.add_space(15.0);
+        ui.separator();
+        ui.add_space(12.0);
+        ui.label(RichText::new("Inspection du véhicule").strong());
+        ui.add_space(8.0);
+        ui.monospace(&vehicle.id);
+        ui.label(RichText::new(&vehicle.model_id).color(MUTED));
+        ui.add_space(6.0);
+        ui.monospace(format!("X  {:.2} m", vehicle.pose.x_m));
+        ui.monospace(format!("Y  {:.2} m", vehicle.pose.y_m));
+        ui.monospace(format!("Angle  {:.2} rad", vehicle.pose.heading_rad));
+    }
+}
+
+fn supervision(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+    let Some(site) = state.site() else {
+        ui.heading("Plan d’entrepôt");
+        let message = if state.snapshot().is_some() {
+            "Aucun site dans cette source."
+        } else {
+            "En attente d’un état du backend."
+        };
+        ui.label(RichText::new(message).color(MUTED));
+        return;
+    };
+
+    ui.label(RichText::new(&site.name).size(24.0).strong());
+    ui.horizontal(|ui| {
+        ui.monospace(format!(
+            "{:.1} × {:.1} m    H {:.1} m",
+            site.dimensions.length_m, site.dimensions.width_m, site.dimensions.height_m,
+        ));
+        ui.separator();
+        ui.label(format!("{} véhicule(s)", state.vehicles().count()));
+    });
+    ui.add_space(7.0);
+    ui.horizontal(|ui| {
+        ui.colored_label(CYAN, "Catégorie 1B");
+        ui.colored_label(AMBER, "Catégorie 5");
+        if state.source() == Source::Backend && matches!(connection, ConnectionStatus::Unavailable)
+        {
+            ui.label(RichText::new("Dernier état reçu").color(MUTED));
+        }
+    });
+    ui.add_space(9.0);
+
+    let selected = show_map(ui, site, state.vehicles(), state.vehicle_id.as_deref());
+    if let Some(id) = selected {
+        state.select_vehicle(&id);
+    }
+}
+
+fn show_map<'a>(
+    ui: &mut Ui,
+    site: &SiteDefinition,
+    vehicles: impl Iterator<Item = &'a VehicleState>,
+    selected_vehicle: Option<&str>,
+) -> Option<String> {
+    let available = Vec2::new(
+        ui.available_width().max(1.0),
+        ui.available_height().max(1.0),
+    );
+    let (rect, _) = ui.allocate_exact_size(available, Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, Color32::from_rgb(7, 14, 27));
+    let space = rect.shrink(26.0);
+    if space.width() <= 1.0 || space.height() <= 1.0 {
+        return None;
+    }
+    let ratio = site.dimensions.length_m / site.dimensions.width_m;
+    let size = if ratio >= f64::from(space.width() / space.height()) {
+        Vec2::new(space.width(), (f64::from(space.width()) / ratio) as f32)
+    } else {
+        Vec2::new((f64::from(space.height()) * ratio) as f32, space.height())
+    };
+    let plan = Rect::from_center_size(space.center(), size);
+    painter.rect_filled(plan, 0.0, BACKGROUND);
+    for index in 1..10 {
+        let fraction = index as f32 / 10.0;
+        let x = plan.left() + plan.width() * fraction;
+        let y = plan.top() + plan.height() * fraction;
+        painter.vline(x, plan.y_range(), Stroke::new(1.0, SURFACE));
+        painter.hline(plan.x_range(), y, Stroke::new(1.0, SURFACE));
+    }
+    painter.rect_stroke(plan, 0.0, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    painter.text(
+        plan.left_bottom() + Vec2::new(0.0, 7.0),
+        Align2::LEFT_TOP,
+        "0,0",
+        FontId::monospace(11.0),
+        MUTED,
+    );
+
+    let mut clicked = None;
+    for vehicle in vehicles {
+        let x = (vehicle.pose.x_m / site.dimensions.length_m) as f32;
+        let y = (vehicle.pose.y_m / site.dimensions.width_m) as f32;
+        let position = Pos2::new(
+            plan.left() + plan.width() * x,
+            plan.bottom() - plan.height() * y,
+        );
+        if !plan.contains(position) {
+            continue;
+        }
+        let color = vehicle_color(vehicle.category);
+        let hit_area = Rect::from_center_size(position, Vec2::splat(24.0));
+        if ui
+            .interact(hit_area, ui.scope_id().with(&vehicle.id), Sense::click())
+            .on_hover_text(&vehicle.id)
+            .clicked()
+        {
+            clicked = Some(vehicle.id.clone());
+        }
+        if selected_vehicle == Some(vehicle.id.as_str()) {
+            painter.circle_stroke(position, 15.0, Stroke::new(1.0, color));
+        }
+        painter.circle_filled(position, 7.0, color);
+        let heading = vehicle.pose.heading_rad;
+        let arrow = Vec2::new(heading.cos() as f32, -heading.sin() as f32) * 20.0;
+        painter.arrow(position, arrow, Stroke::new(2.0, color));
+        painter.text(
+            position + Vec2::new(0.0, 19.0),
+            Align2::CENTER_TOP,
+            &vehicle.id,
+            FontId::monospace(11.0),
+            INK,
+        );
+    }
+    clicked
+}
+
+fn vehicle_color(category: VehicleCategory) -> Color32 {
+    match category {
+        VehicleCategory::Category1B => CYAN,
+        VehicleCategory::Category5 => AMBER,
+    }
+}

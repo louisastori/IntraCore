@@ -76,7 +76,7 @@ Copy-Item -LiteralPath 'target/debug/intracore-desktop.exe' -Destination '../Int
 
 eframe ouvre la fenêtre native, fournit egui pour le rendu de l’interface et utilise le moteur Glow. La fonctionnalité AccessKit expose l’interface aux outils d’accessibilité du système.
 
-Dans une session graphique Windows, lancer l’application depuis `frontend/` avec le backend arrêté. Vérifier que la fenêtre « IntraCore » s’ouvre et répond, puis la fermer et vérifier que `$LASTEXITCODE` vaut `0`.
+Dans une session graphique Windows, lancer l’application depuis `frontend/` avec le backend arrêté. Vérifier que la fenêtre « IntraCore » affiche le plan de démonstration, puis la fermer et vérifier que `$LASTEXITCODE` vaut `0`.
 
 ```powershell
 cargo run --locked
@@ -106,7 +106,7 @@ actionlint .github/workflows/quality.yml
 
 ## Périmètre actuel
 
-Le socle se limite au contrat de santé HTTP et à la fenêtre native de démarrage. Il fonctionne localement sans équipement industriel. La simulation, les échanges métier et l’interface opérationnelle seront définis dans les changements suivants. [Architecture initiale](docs/architecture/overview.md)
+Le bureau ouvre une démonstration avec un plan, un sélecteur de sites et une liste de chariots. La source **Données du backend** affiche l’instantané reçu du serveur local. **Démonstration** revient aux données fictives, disponibles hors connexion. [Contrats de données et de transport](contracts/README.md)
 
 ## Workflow OpenSpec
 

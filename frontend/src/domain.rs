@@ -30,6 +30,15 @@ pub enum VehicleCategory {
     Category5,
 }
 
+impl VehicleCategory {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Category1B => "1B",
+            Self::Category5 => "5",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehiclePose {
