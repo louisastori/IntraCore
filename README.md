@@ -120,6 +120,8 @@ Le bureau ouvre une démonstration avec un plan, un sélecteur de sites et une l
 
 Quand le backend est connecté, utiliser **Créer un site** ou **Modifier le site** dans le panneau **Sites**. L’édition de la démonstration conserve son identifiant. Le backend enregistre les sites dans `%LOCALAPPDATA%\IntraCore\sites-v1.json`. Pour utiliser un autre fichier, définir `INTRACORE_STATE_FILE` avant de démarrer Uvicorn.
 
+Sélectionner un site puis **Modifier le plan** pour charger ses zones. **Ajouter une zone** crée un rectangle dont on peut régler la catégorie, le coin bas gauche et les dimensions en mètres. Le plan prévisualise les modifications. **Enregistrer le plan** conserve les zones pour ce site.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

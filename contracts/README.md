@@ -42,3 +42,9 @@ Le backend utilise FastAPI, Uvicorn et `websockets`. Le module Rust `transport` 
 - `PUT /api/v1/sites/{site_id}` remplace les champs d’un site existant en gardant son identifiant et retourne l’instantané résultant. Les dimensions invalides retournent HTTP `422`.
 
 Les deux écritures utilisent la forme `SiteDefinition`. Le backend publie l’instantané après remplacement du fichier local.
+
+### Plans de site
+
+`GET /api/v1/sites/{site_id}/layout` et `PUT /api/v1/sites/{site_id}/layout` utilisent un document `SiteLayout` avec `schema_version` égal à `"1"`, `site_id` et le tableau `elements`. Chaque zone contient `id`, `kind`, `x_m`, `y_m`, `length_m` et `width_m`. Le coin bas gauche reprend le repère du site. Les catégories sont `receiving`, `dispatch`, `rack_area` et `obstacle`.
+
+Les plans sont enregistrés dans le dossier `sites-v1-layouts/` à côté du fichier `sites-v1.json`. Un site sans plan enregistré retourne un tableau vide. Le backend refuse les zones hors du périmètre et les redimensionnements qui couperaient une zone sauvegardée.

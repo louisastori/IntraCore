@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
+use crate::layout::{LayoutKind, SiteLayout};
 
 use super::editor::SiteEditor;
 use super::{ConnectionStatus, DesktopState, Source};
@@ -31,26 +32,38 @@ fn panel(fill: Color32) -> Frame {
     Frame::new().fill(fill).inner_margin(Margin::same(16))
 }
 
+pub struct LayoutView<'a> {
+    pub plan: Option<&'a SiteLayout>,
+    pub editing: bool,
+    pub loading: bool,
+    pub error: Option<&'a str>,
+}
+
 pub fn show(
     ui: &mut Ui,
     state: &mut DesktopState,
     connection: ConnectionStatus,
     editor: &mut Option<SiteEditor>,
-) {
+    layout: LayoutView<'_>,
+) -> Option<String> {
+    let mut site_to_open = None;
     egui::Panel::top("workspace_header")
         .frame(panel(SURFACE))
         .show(ui, |ui| header(ui, state, connection));
     egui::Panel::left("sites")
         .exact_size(224.0)
         .frame(panel(SURFACE))
-        .show(ui, |ui| site_list(ui, state, connection, editor));
+        .show(ui, |ui| {
+            site_to_open = site_list(ui, state, connection, editor, &layout);
+        });
     egui::Panel::right("inspector")
         .exact_size(268.0)
         .frame(panel(SURFACE))
         .show(ui, |ui| inspector(ui, state));
     egui::CentralPanel::default()
         .frame(panel(BACKGROUND))
-        .show(ui, |ui| supervision(ui, state, connection));
+        .show(ui, |ui| supervision(ui, state, connection, layout.plan));
+    site_to_open
 }
 
 fn header(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
@@ -87,7 +100,8 @@ fn site_list(
     state: &mut DesktopState,
     connection: ConnectionStatus,
     editor: &mut Option<SiteEditor>,
-) {
+    layout: &LayoutView<'_>,
+) -> Option<String> {
     ui.heading("Sites");
     ui.add_space(10.0);
     let mut selected = None;
@@ -106,7 +120,10 @@ fn site_list(
         state.select_site(&id);
     }
     ui.add_space(10.0);
-    let available = matches!(connection, ConnectionStatus::Available) && editor.is_none();
+    let available = matches!(connection, ConnectionStatus::Available)
+        && editor.is_none()
+        && !layout.editing
+        && !layout.loading;
     if ui
         .add_enabled(available, egui::Button::new("Créer un site"))
         .clicked()
@@ -120,6 +137,23 @@ fn site_list(
     {
         *editor = Some(SiteEditor::edit(site.clone()));
     }
+    if layout.loading {
+        ui.label("Chargement du plan…");
+    }
+    if let Some(error) = layout.error {
+        ui.colored_label(AMBER, error);
+    }
+    if let Some(site) = state.site()
+        && ui
+            .add_enabled(
+                available && editor.is_none(),
+                egui::Button::new("Modifier le plan"),
+            )
+            .clicked()
+    {
+        return Some(site.id.clone());
+    }
+    None
 }
 
 fn inspector(ui: &mut Ui, state: &mut DesktopState) {
@@ -161,7 +195,12 @@ fn inspector(ui: &mut Ui, state: &mut DesktopState) {
     }
 }
 
-fn supervision(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+fn supervision(
+    ui: &mut Ui,
+    state: &mut DesktopState,
+    connection: ConnectionStatus,
+    layout: Option<&SiteLayout>,
+) {
     let Some(site) = state.site() else {
         ui.heading("Plan d’entrepôt");
         let message = if state.snapshot().is_some() {
@@ -193,7 +232,13 @@ fn supervision(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStat
     });
     ui.add_space(9.0);
 
-    let selected = show_map(ui, site, state.vehicles(), state.vehicle_id.as_deref());
+    let selected = show_map(
+        ui,
+        site,
+        state.vehicles(),
+        state.vehicle_id.as_deref(),
+        layout.filter(|layout| layout.site_id == site.id),
+    );
     if let Some(id) = selected {
         state.select_vehicle(&id);
     }
@@ -204,6 +249,7 @@ fn show_map<'a>(
     site: &SiteDefinition,
     vehicles: impl Iterator<Item = &'a VehicleState>,
     selected_vehicle: Option<&str>,
+    layout: Option<&SiteLayout>,
 ) -> Option<String> {
     let available = Vec2::new(
         ui.available_width().max(1.0),
@@ -240,14 +286,48 @@ fn show_map<'a>(
         MUTED,
     );
 
+    let project = |x: f64, y: f64| {
+        Pos2::new(
+            plan.left() + plan.width() * (x / site.dimensions.length_m) as f32,
+            plan.bottom() - plan.height() * (y / site.dimensions.width_m) as f32,
+        )
+    };
+    if let Some(layout) = layout {
+        let zone_painter = painter.with_clip_rect(plan);
+        for zone in &layout.elements {
+            let bottom_left = project(zone.x_m, zone.y_m);
+            let top_right = project(zone.x_m + zone.length_m, zone.y_m + zone.width_m);
+            if !bottom_left.is_finite() || !top_right.is_finite() {
+                continue;
+            }
+            let zone_rect = Rect::from_min_max(
+                Pos2::new(bottom_left.x, top_right.y),
+                Pos2::new(top_right.x, bottom_left.y),
+            );
+            if !zone_rect.is_positive() {
+                continue;
+            }
+            let color = match zone.kind {
+                LayoutKind::Receiving => CYAN,
+                LayoutKind::Dispatch => AMBER,
+                LayoutKind::RackArea => Color32::from_rgb(160, 173, 255),
+                LayoutKind::Obstacle => Color32::from_rgb(255, 138, 142),
+            };
+            zone_painter.rect_filled(zone_rect, 0.0, color.gamma_multiply(0.23));
+            zone_painter.rect_stroke(zone_rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+            zone_painter.text(
+                zone_rect.center(),
+                Align2::CENTER_CENTER,
+                &zone.id,
+                FontId::monospace(11.0),
+                color,
+            );
+        }
+    }
+
     let mut clicked = None;
     for vehicle in vehicles {
-        let x = (vehicle.pose.x_m / site.dimensions.length_m) as f32;
-        let y = (vehicle.pose.y_m / site.dimensions.width_m) as f32;
-        let position = Pos2::new(
-            plan.left() + plan.width() * x,
-            plan.bottom() - plan.height() * y,
-        );
+        let position = project(vehicle.pose.x_m, vehicle.pose.y_m);
         if !plan.contains(position) {
             continue;
         }

@@ -6,6 +6,7 @@ use eframe::egui::Context;
 use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use crate::domain::WarehouseSnapshot;
+use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
 
 use super::launcher::BackendTarget;
@@ -19,11 +20,19 @@ pub enum BackendEvent {
         created: bool,
     },
     SiteSaveFailed(String),
+    LayoutLoaded(Result<SiteLayout, String>),
+    LayoutSaved(Result<SiteLayout, String>),
+}
+
+pub enum BackendCommand {
+    SaveSite(SiteCommand),
+    LoadLayout(String),
+    SaveLayout(SiteLayout),
 }
 
 pub struct BackendMonitor {
     pub events: Receiver<BackendEvent>,
-    pub commands: async_mpsc::UnboundedSender<SiteCommand>,
+    pub commands: async_mpsc::UnboundedSender<BackendCommand>,
     stop: Option<oneshot::Sender<()>>,
 }
 
@@ -31,7 +40,7 @@ impl BackendMonitor {
     pub fn start(context: Context, target: BackendTarget) -> Self {
         let (sender, events) = mpsc::channel();
         let (stop, shutdown) = oneshot::channel();
-        let (commands, mut site_changes) = async_mpsc::unbounded_channel();
+        let (commands, mut requests) = async_mpsc::unbounded_channel();
         thread::spawn(move || {
             let Some(address) = target.resolve() else {
                 send(&sender, &context, BackendEvent::Unavailable);
@@ -55,7 +64,7 @@ impl BackendMonitor {
                 tokio::select! {
                     _ = shutdown => {},
                     _ = observe(&client, &sender, &context) => {},
-                    _ = save_sites(&client, &mut site_changes, &sender, &context) => {},
+                    _ = handle_commands(&client, &mut requests, &sender, &context) => {},
                 }
             });
         });
@@ -104,22 +113,32 @@ async fn observe(client: &WarehouseClient, sender: &Sender<BackendEvent>, contex
     }
 }
 
-async fn save_sites(
+async fn handle_commands(
     client: &WarehouseClient,
-    changes: &mut async_mpsc::UnboundedReceiver<SiteCommand>,
+    requests: &mut async_mpsc::UnboundedReceiver<BackendCommand>,
     sender: &Sender<BackendEvent>,
     context: &Context,
 ) {
-    while let Some(change) = changes.recv().await {
-        let id = change.site().id.clone();
-        let created = matches!(&change, SiteCommand::Create(_));
-        let event = match client.save_site(change).await {
-            Ok(snapshot) => BackendEvent::SiteSaved {
-                snapshot,
-                id,
-                created,
-            },
-            Err(error) => BackendEvent::SiteSaveFailed(error),
+    while let Some(request) = requests.recv().await {
+        let event = match request {
+            BackendCommand::SaveSite(change) => {
+                let id = change.site().id.clone();
+                let created = matches!(&change, SiteCommand::Create(_));
+                match client.save_site(change).await {
+                    Ok(snapshot) => BackendEvent::SiteSaved {
+                        snapshot,
+                        id,
+                        created,
+                    },
+                    Err(error) => BackendEvent::SiteSaveFailed(error),
+                }
+            }
+            BackendCommand::LoadLayout(id) => {
+                BackendEvent::LayoutLoaded(client.fetch_layout(&id).await)
+            }
+            BackendCommand::SaveLayout(plan) => {
+                BackendEvent::LayoutSaved(client.save_layout(&plan).await)
+            }
         };
         if !send(sender, context, event) {
             return;

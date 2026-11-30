@@ -1,5 +1,6 @@
 mod editor;
 mod launcher;
+mod layout_editor;
 mod network;
 mod view;
 
@@ -7,9 +8,11 @@ use eframe::egui::{self, ViewportBuilder};
 
 use crate::WINDOW_TITLE;
 use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
+use crate::layout::SiteLayout;
 use editor::SiteEditor;
 use launcher::ManagedBackend;
-use network::{BackendEvent, BackendMonitor};
+use layout_editor::{LayoutAction, LayoutEditor};
+use network::{BackendCommand, BackendEvent, BackendMonitor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -136,6 +139,10 @@ struct Workspace {
     monitor: BackendMonitor,
     connection: ConnectionStatus,
     editor: Option<SiteEditor>,
+    saved_layout: Option<SiteLayout>,
+    layout_editor: Option<LayoutEditor>,
+    layout_loading: bool,
+    layout_error: Option<String>,
 }
 
 impl eframe::App for Workspace {
@@ -164,13 +171,88 @@ impl eframe::App for Workspace {
                         editor.show_failure(error);
                     }
                 }
+                BackendEvent::LayoutLoaded(result) => {
+                    self.layout_loading = false;
+                    match result {
+                        Ok(layout)
+                            if self
+                                .state
+                                .site()
+                                .is_some_and(|site| site.id == layout.site_id) =>
+                        {
+                            self.saved_layout = Some(layout.clone());
+                            self.layout_editor = Some(LayoutEditor::new(layout));
+                        }
+                        Ok(_) => {}
+                        Err(error) => self.layout_error = Some(error),
+                    }
+                }
+                BackendEvent::LayoutSaved(result) => match result {
+                    Ok(layout) => {
+                        self.saved_layout = Some(layout);
+                        self.layout_editor = None;
+                    }
+                    Err(error) => {
+                        if let Some(editor) = &mut self.layout_editor {
+                            editor.fail(error);
+                        }
+                    }
+                },
             }
         }
-        view::show(ui, &mut self.state, self.connection, &mut self.editor);
+
+        if let Some(editor) = &mut self.layout_editor {
+            match editor.show(ui.ctx()) {
+                Some(LayoutAction::Save(plan)) => {
+                    if self
+                        .monitor
+                        .commands
+                        .send(BackendCommand::SaveLayout(plan))
+                        .is_err()
+                    {
+                        editor.fail("Le backend est indisponible.".to_owned());
+                    }
+                }
+                Some(LayoutAction::Cancel) => self.layout_editor = None,
+                None => {}
+            }
+        }
+        let layout = self
+            .layout_editor
+            .as_ref()
+            .map(|editor| &editor.draft)
+            .or(self.saved_layout.as_ref());
+        let open_layout = view::show(
+            ui,
+            &mut self.state,
+            self.connection,
+            &mut self.editor,
+            view::LayoutView {
+                plan: layout,
+                editing: self.layout_editor.is_some(),
+                loading: self.layout_loading,
+                error: self.layout_error.as_deref(),
+            },
+        );
+        if let Some(site_id) = open_layout {
+            self.layout_error = None;
+            self.layout_loading = self
+                .monitor
+                .commands
+                .send(BackendCommand::LoadLayout(site_id))
+                .is_ok();
+            if !self.layout_loading {
+                self.layout_error = Some("Le backend est indisponible.".to_owned());
+            }
+        }
         if let Some(editor) = &mut self.editor {
             let command = editor.show(ui.ctx());
             if let Some(command) = command
-                && self.monitor.commands.send(command).is_err()
+                && self
+                    .monitor
+                    .commands
+                    .send(BackendCommand::SaveSite(command))
+                    .is_err()
             {
                 editor.show_failure("Le backend est indisponible.".to_owned());
             }
@@ -199,6 +281,10 @@ pub fn launch() -> eframe::Result {
                 monitor: BackendMonitor::start(context.egui_ctx.clone(), target),
                 connection: ConnectionStatus::Checking,
                 editor: None,
+                saved_layout: None,
+                layout_editor: None,
+                layout_loading: false,
+                layout_error: None,
             }))
         }),
     );

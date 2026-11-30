@@ -1,13 +1,14 @@
 """Persistance et édition locale des sites."""
 
 import os
-import tempfile
+from collections.abc import Callable
 from http import HTTPStatus
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
 from intracore.domain import SiteDefinition, WarehouseSnapshot
+from intracore.storage import write_json_atomic
 from intracore.transport import SnapshotStore
 
 
@@ -35,28 +36,14 @@ class SnapshotFile:
         return WarehouseSnapshot.model_validate_json(value)
 
     def save(self, snapshot: WarehouseSnapshot) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                prefix=".intracore-",
-                delete=False,
-            ) as destination:
-                temporary = Path(destination.name)
-                destination.write(snapshot.model_dump_json(indent=2))
-                destination.write("\n")
-                destination.flush()
-                os.fsync(destination.fileno())
-            temporary.replace(self.path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        write_json_atomic(self.path, snapshot.model_dump_json(indent=2))
 
 
-def site_router(store: SnapshotStore, repository: SnapshotFile) -> APIRouter:
+def site_router(
+    store: SnapshotStore,
+    repository: SnapshotFile,
+    validate_update: Callable[[SiteDefinition], None],
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sites")
 
     def save(
@@ -97,6 +84,7 @@ def site_router(store: SnapshotStore, repository: SnapshotFile) -> APIRouter:
         def replace(current: WarehouseSnapshot) -> WarehouseSnapshot:
             if not any(existing.id == site_id for existing in current.sites):
                 raise HTTPException(HTTPStatus.NOT_FOUND, "Site introuvable.")
+            validate_update(site)
             sites = tuple(
                 site if existing.id == site_id else existing
                 for existing in current.sites

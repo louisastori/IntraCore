@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from intracore.layout import LayoutFiles, layout_router
 from intracore.site_management import SnapshotFile, site_router
 from intracore.transport import SnapshotStore, snapshot_router
 
@@ -35,7 +36,11 @@ def create_app(
     application.get("/health")(health)
     application.include_router(snapshot_router(state))
     if repository is not None:
-        application.include_router(site_router(state, repository))
+        layouts = LayoutFiles(repository.path)
+        application.include_router(
+            site_router(state, repository, layouts.validate_resize)
+        )
+        application.include_router(layout_router(state, layouts))
     return application
 
 
