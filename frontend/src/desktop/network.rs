@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -8,6 +7,8 @@ use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use crate::domain::WarehouseSnapshot;
 use crate::transport::{SiteCommand, WarehouseClient};
+
+use super::launcher::BackendTarget;
 
 pub enum BackendEvent {
     Snapshot(WarehouseSnapshot),
@@ -27,11 +28,15 @@ pub struct BackendMonitor {
 }
 
 impl BackendMonitor {
-    pub fn start(context: Context) -> Self {
+    pub fn start(context: Context, target: BackendTarget) -> Self {
         let (sender, events) = mpsc::channel();
         let (stop, shutdown) = oneshot::channel();
         let (commands, mut site_changes) = async_mpsc::unbounded_channel();
         thread::spawn(move || {
+            let Some(address) = target.resolve() else {
+                send(&sender, &context, BackendEvent::Unavailable);
+                return;
+            };
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -43,7 +48,6 @@ impl BackendMonitor {
                 }
             };
             runtime.block_on(async {
-                let address = SocketAddr::from(([127, 0, 0, 1], 8000));
                 let Ok(client) = WarehouseClient::new(address) else {
                     send(&sender, &context, BackendEvent::Unavailable);
                     return;

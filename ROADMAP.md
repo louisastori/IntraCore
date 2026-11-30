@@ -76,4 +76,4 @@ Le bras robotisé fonctionnel et la palettisation intelligente sont prévus apr�
 
 ## Livraison Windows
 
-La version livrée doit démarrer depuis un exécutable IntraCore sur un PC Windows x64 sans installation préalable de Python, uv ou Rust. Le package doit inclure le runtime Python et les dépendances du backend. La recette vérifie le lancement depuis l’exécutable sur un environnement Windows sans outils de développement.
+La version livrée doit démarrer depuis un exécutable IntraCore sur un PC Windows x64 sans installation préalable de Python, uv ou Rust. Le package inclut le runtime Python et les dépendances du backend. L’assemblage de développement est disponible localement et la recette finale se fait sur un second poste. [Assemblage Windows autonome](openspec/changes/archive/2026-11-30-package-windows-desktop/tasks.md)

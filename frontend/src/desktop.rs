@@ -1,4 +1,5 @@
 mod editor;
+mod launcher;
 mod network;
 mod view;
 
@@ -7,6 +8,7 @@ use eframe::egui::{self, ViewportBuilder};
 use crate::WINDOW_TITLE;
 use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
 use editor::SiteEditor;
+use launcher::ManagedBackend;
 use network::{BackendEvent, BackendMonitor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,23 +182,26 @@ impl eframe::App for Workspace {
 }
 
 pub fn launch() -> eframe::Result {
+    let (backend, target) = ManagedBackend::start();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1210.0, 760.0])
             .with_min_inner_size([850.0, 540.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         WINDOW_TITLE,
         options,
-        Box::new(|context| {
+        Box::new(move |context| {
             view::configure(&context.egui_ctx);
             Ok(Box::new(Workspace {
                 state: DesktopState::demo()?,
-                monitor: BackendMonitor::start(context.egui_ctx.clone()),
+                monitor: BackendMonitor::start(context.egui_ctx.clone(), target),
                 connection: ConnectionStatus::Checking,
                 editor: None,
             }))
         }),
-    )
+    );
+    drop(backend);
+    result
 }

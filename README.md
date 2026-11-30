@@ -92,6 +92,16 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Pour appliquer le formatage, utiliser `cargo fmt --all`.
 
+### Distribution Windows autonome
+
+Extraire `IntraCore-Windows-x64.zip` dans un nouveau dossier et ouvrir son `IntraCore.exe`. Le dossier `backend/` situé à côté fournit le runtime et les dépendances du serveur. L’application le démarre automatiquement et le termine lorsque la fenêtre se ferme.
+
+Depuis un poste de développement Windows x64 avec les prérequis Python et Rust ci-dessus, construire le dossier et son archive ZIP depuis la racine du dépôt. La sortie par défaut est dans `dist/`. Pour créer une autre copie, indiquer un nouveau chemin avec `-OutputDirectory`. [Construction du backend avec PyInstaller](https://www.pyinstaller.org/en/stable/usage.html)
+
+```powershell
+./scripts/build-windows.ps1
+```
+
 ## Contrôles GitHub Actions
 
 Le [workflow Quality checks](.github/workflows/quality.yml) se déclenche sur les pull requests vers `main` et les pushes sur `main`. Dans l’onglet **Checks** d’une pull request ou **Actions** du dépôt, ouvrir le job en échec et sélectionner l’étape signalée pour voir son journal.
