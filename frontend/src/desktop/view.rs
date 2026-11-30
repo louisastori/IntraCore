@@ -5,6 +5,7 @@ use eframe::egui::{
 
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
 
+use super::editor::SiteEditor;
 use super::{ConnectionStatus, DesktopState, Source};
 
 const BACKGROUND: Color32 = Color32::from_rgb(11, 19, 38);
@@ -30,14 +31,19 @@ fn panel(fill: Color32) -> Frame {
     Frame::new().fill(fill).inner_margin(Margin::same(16))
 }
 
-pub fn show(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+pub fn show(
+    ui: &mut Ui,
+    state: &mut DesktopState,
+    connection: ConnectionStatus,
+    editor: &mut Option<SiteEditor>,
+) {
     egui::Panel::top("workspace_header")
         .frame(panel(SURFACE))
         .show(ui, |ui| header(ui, state, connection));
     egui::Panel::left("sites")
         .exact_size(224.0)
         .frame(panel(SURFACE))
-        .show(ui, |ui| site_list(ui, state));
+        .show(ui, |ui| site_list(ui, state, connection, editor));
     egui::Panel::right("inspector")
         .exact_size(268.0)
         .frame(panel(SURFACE))
@@ -76,7 +82,12 @@ fn header(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
     });
 }
 
-fn site_list(ui: &mut Ui, state: &mut DesktopState) {
+fn site_list(
+    ui: &mut Ui,
+    state: &mut DesktopState,
+    connection: ConnectionStatus,
+    editor: &mut Option<SiteEditor>,
+) {
     ui.heading("Sites");
     ui.add_space(10.0);
     let mut selected = None;
@@ -93,6 +104,21 @@ fn site_list(ui: &mut Ui, state: &mut DesktopState) {
     }
     if let Some(id) = selected {
         state.select_site(&id);
+    }
+    ui.add_space(10.0);
+    let available = matches!(connection, ConnectionStatus::Available) && editor.is_none();
+    if ui
+        .add_enabled(available, egui::Button::new("Créer un site"))
+        .clicked()
+    {
+        *editor = Some(SiteEditor::create());
+    }
+    if let Some(site) = state.site()
+        && ui
+            .add_enabled(available, egui::Button::new("Modifier le site"))
+            .clicked()
+    {
+        *editor = Some(SiteEditor::edit(site.clone()));
     }
 }
 

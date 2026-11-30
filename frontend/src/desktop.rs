@@ -1,3 +1,4 @@
+mod editor;
 mod network;
 mod view;
 
@@ -5,6 +6,7 @@ use eframe::egui::{self, ViewportBuilder};
 
 use crate::WINDOW_TITLE;
 use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
+use editor::SiteEditor;
 use network::{BackendEvent, BackendMonitor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +106,11 @@ impl DesktopState {
     }
 
     pub fn receive_snapshot(&mut self, snapshot: WarehouseSnapshot) {
+        for demo_site in &mut self.demo.sites {
+            if let Some(saved) = snapshot.sites.iter().find(|site| site.id == demo_site.id) {
+                demo_site.clone_from(saved);
+            }
+        }
         self.backend = Some(snapshot);
         if self.source == Source::Backend {
             if self.site().is_none() {
@@ -126,6 +133,7 @@ struct Workspace {
     state: DesktopState,
     monitor: BackendMonitor,
     connection: ConnectionStatus,
+    editor: Option<SiteEditor>,
 }
 
 impl eframe::App for Workspace {
@@ -137,9 +145,37 @@ impl eframe::App for Workspace {
                     self.connection = ConnectionStatus::Available;
                 }
                 BackendEvent::Unavailable => self.connection = ConnectionStatus::Unavailable,
+                BackendEvent::SiteSaved {
+                    snapshot,
+                    id,
+                    created,
+                } => {
+                    self.state.receive_snapshot(snapshot);
+                    if created {
+                        self.state.select_source(Source::Backend);
+                    }
+                    self.state.select_site(&id);
+                    self.editor = None;
+                }
+                BackendEvent::SiteSaveFailed(error) => {
+                    if let Some(editor) = &mut self.editor {
+                        editor.show_failure(error);
+                    }
+                }
             }
         }
-        view::show(ui, &mut self.state, self.connection);
+        view::show(ui, &mut self.state, self.connection, &mut self.editor);
+        if let Some(editor) = &mut self.editor {
+            let command = editor.show(ui.ctx());
+            if let Some(command) = command
+                && self.monitor.commands.send(command).is_err()
+            {
+                editor.show_failure("Le backend est indisponible.".to_owned());
+            }
+            if editor.cancelled() {
+                self.editor = None;
+            }
+        }
     }
 }
 
@@ -159,6 +195,7 @@ pub fn launch() -> eframe::Result {
                 state: DesktopState::demo()?,
                 monitor: BackendMonitor::start(context.egui_ctx.clone()),
                 connection: ConnectionStatus::Checking,
+                editor: None,
             }))
         }),
     )

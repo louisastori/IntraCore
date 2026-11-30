@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from intracore.domain import WarehouseSnapshot
-from intracore.main import app, create_app
+from intracore.main import create_app
 from intracore.transport import SnapshotStore
 
 EMPTY = {"schema_version": "1", "sites": [], "vehicles": []}
@@ -13,7 +13,7 @@ STREAM = "/api/v1/snapshot/stream"
 
 
 def test_default_http_snapshot_is_empty() -> None:
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         response = client.get(REST)
     assert response.status_code == HTTPStatus.OK
     assert response.json() == EMPTY

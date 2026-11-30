@@ -1,6 +1,7 @@
 """Transport en lecture de l’état courant de la simulation."""
 
 import asyncio
+from collections.abc import Callable
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -21,10 +22,16 @@ class SnapshotStore:
         return self._revision, self._snapshot
 
     async def publish(self, snapshot: WarehouseSnapshot) -> None:
+        await self.update(lambda _: snapshot)
+
+    async def update(
+        self, transform: Callable[[WarehouseSnapshot], WarehouseSnapshot]
+    ) -> WarehouseSnapshot:
         async with self._changed:
-            self._snapshot = snapshot
+            self._snapshot = transform(self._snapshot)
             self._revision += 1
             self._changed.notify_all()
+            return self._snapshot
 
     async def wait_after(self, revision: int) -> tuple[int, WarehouseSnapshot]:
         async with self._changed:

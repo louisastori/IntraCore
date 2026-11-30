@@ -39,3 +39,21 @@ fn empty_backend_preserves_access_to_demo() {
     state.select_source(Source::Demo);
     assert_eq!(state.site().expect("demo selected again").id, "site-demo");
 }
+
+#[test]
+fn backend_changes_update_the_selected_demo_without_switching_sources() {
+    let mut state = DesktopState::demo().expect("embedded demo");
+    let mut saved = state.site().expect("demo site").clone();
+    saved.name = "Mon entrepôt".to_owned();
+    saved.dimensions.length_m = 52.0;
+    state.receive_snapshot(WarehouseSnapshot {
+        schema_version: SchemaVersion::V1,
+        sites: vec![saved],
+        vehicles: vec![],
+    });
+    assert_eq!(state.source(), Source::Demo);
+    let site = state.site().expect("same selected site");
+    assert_eq!(site.id, "site-demo");
+    assert_eq!(site.name, "Mon entrepôt");
+    assert_eq!(site.dimensions.length_m, 52.0);
+}

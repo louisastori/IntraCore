@@ -4,18 +4,25 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui::Context;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use crate::domain::WarehouseSnapshot;
-use crate::transport::WarehouseClient;
+use crate::transport::{SiteCommand, WarehouseClient};
 
 pub enum BackendEvent {
     Snapshot(WarehouseSnapshot),
     Unavailable,
+    SiteSaved {
+        snapshot: WarehouseSnapshot,
+        id: String,
+        created: bool,
+    },
+    SiteSaveFailed(String),
 }
 
 pub struct BackendMonitor {
     pub events: Receiver<BackendEvent>,
+    pub commands: async_mpsc::UnboundedSender<SiteCommand>,
     stop: Option<oneshot::Sender<()>>,
 }
 
@@ -23,6 +30,7 @@ impl BackendMonitor {
     pub fn start(context: Context) -> Self {
         let (sender, events) = mpsc::channel();
         let (stop, shutdown) = oneshot::channel();
+        let (commands, mut site_changes) = async_mpsc::unbounded_channel();
         thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -35,14 +43,21 @@ impl BackendMonitor {
                 }
             };
             runtime.block_on(async {
+                let address = SocketAddr::from(([127, 0, 0, 1], 8000));
+                let Ok(client) = WarehouseClient::new(address) else {
+                    send(&sender, &context, BackendEvent::Unavailable);
+                    return;
+                };
                 tokio::select! {
                     _ = shutdown => {},
-                    _ = observe(&sender, &context) => {},
+                    _ = observe(&client, &sender, &context) => {},
+                    _ = save_sites(&client, &mut site_changes, &sender, &context) => {},
                 }
             });
         });
         Self {
             events,
+            commands,
             stop: Some(stop),
         }
     }
@@ -64,13 +79,7 @@ fn send(sender: &Sender<BackendEvent>, context: &Context, event: BackendEvent) -
     true
 }
 
-async fn observe(sender: &Sender<BackendEvent>, context: &Context) {
-    let address = SocketAddr::from(([127, 0, 0, 1], 8000));
-    let Ok(client) = WarehouseClient::new(address) else {
-        send(sender, context, BackendEvent::Unavailable);
-        return;
-    };
-
+async fn observe(client: &WarehouseClient, sender: &Sender<BackendEvent>, context: &Context) {
     loop {
         if let Ok(snapshot) = client.fetch_snapshot().await {
             if !send(sender, context, BackendEvent::Snapshot(snapshot)) {
@@ -88,5 +97,28 @@ async fn observe(sender: &Sender<BackendEvent>, context: &Context) {
             return;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+async fn save_sites(
+    client: &WarehouseClient,
+    changes: &mut async_mpsc::UnboundedReceiver<SiteCommand>,
+    sender: &Sender<BackendEvent>,
+    context: &Context,
+) {
+    while let Some(change) = changes.recv().await {
+        let id = change.site().id.clone();
+        let created = matches!(&change, SiteCommand::Create(_));
+        let event = match client.save_site(change).await {
+            Ok(snapshot) => BackendEvent::SiteSaved {
+                snapshot,
+                id,
+                created,
+            },
+            Err(error) => BackendEvent::SiteSaveFailed(error),
+        };
+        if !send(sender, context, event) {
+            return;
+        }
     }
 }

@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**5/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-create-desktop-ui-shell/tasks.md)
+**6/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-implement-site-management/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -10,9 +10,9 @@
 - [x] API REST et WebSocket — `implement-api-communication`
 - [x] Structure graphique principale — `create-desktop-ui-shell`
 
-## Phase 02 — Configuration multisite (0/5)
+## Phase 02 — Configuration multisite (1/5)
 
-- [ ] Création et gestion des sites — `implement-site-management`
+- [x] Création et gestion des sites — `implement-site-management`
 - [ ] Éditeur graphique d’entrepôt — `implement-warehouse-editor`
 - [ ] Génération paramétrique des racks — `implement-rack-generation`
 - [ ] Génération des allées et intersections — `implement-aisle-generation`

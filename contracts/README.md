@@ -34,3 +34,11 @@ if ($LASTEXITCODE -ne 0) { throw "La génération du schéma a échoué." }
 - `GET /health` vérifie la disponibilité du processus.
 
 Le backend utilise FastAPI, Uvicorn et `websockets`. Le module Rust `transport` utilise Reqwest pour REST, Tokio et tokio-tungstenite pour le WebSocket, et futures-util pour lire les trames asynchrones.
+
+### Configuration multisite
+
+- `GET /api/v1/sites` retourne les sites de l’instantané courant.
+- `POST /api/v1/sites` crée un site et retourne HTTP `201` avec l’instantané résultant. Un identifiant déjà utilisé retourne HTTP `409`.
+- `PUT /api/v1/sites/{site_id}` remplace les champs d’un site existant en gardant son identifiant et retourne l’instantané résultant. Les dimensions invalides retournent HTTP `422`.
+
+Les deux écritures utilisent la forme `SiteDefinition`. Le backend publie l’instantané après remplacement du fichier local.
