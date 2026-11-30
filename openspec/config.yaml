@@ -1,0 +1,104 @@
+schema: spec-driven
+
+context: |
+  # Project: IntraCore
+
+  ## Objective
+  Multi-site warehouse simulation, fleet orchestration
+  and progressive industrial robotization.
+
+  ## Architecture
+  - Native desktop frontend written in Rust.
+  - Python backend for business logic and simulation.
+  - REST API and WebSocket communication.
+  - Modular engines with explicit interfaces.
+  - Local execution during the initial development phases.
+  - Frontend must not duplicate backend business logic.
+
+  ## Warehouse
+  - Multiple configurable warehouse sites.
+  - Variable building dimensions.
+  - Standardized aisle and circulation principles.
+  - Pallet reception and store dispatch areas.
+  - Multi-level storage racks.
+  - Ground level N0 dedicated to picking.
+  - Upper levels dedicated to reserve storage.
+  - Each stored pallet contains a single product reference.
+
+  ## Vehicles
+  - Manufacturer reference: Jungheinrich.
+  - Configurable vehicle models.
+  - ECE 225 and ETV 216 are provisional references.
+  - Vehicle dimensions must not be hardcoded.
+  - Account for wheelbase, steering radius and overhang.
+  - Account for loaded and unloaded configurations.
+
+  ## Category 1B
+  - Mandatory serpentine navigation.
+  - No wrong-way circulation.
+  - Dynamic left and right lane changes.
+  - Embedded robotic arm.
+  - Individual item picking from ground-level pallets.
+  - Mixed-product destination pallet.
+  - Request replenishment when necessary.
+
+  ## Category 5
+  - Bidirectional navigation.
+  - Higher traffic priority than category 1B.
+  - Reception and vertical pallet storage.
+  - Ground-level picking replenishment.
+
+  ## Traffic
+  - Two virtual lanes per aisle.
+  - Vehicles can cross when sufficient clearance exists.
+  - Picking requires positioning on the appropriate side.
+  - Dynamic spatial reservations.
+  - Collision and deadlock prevention in simulation.
+  - Traffic priority never overrides safety constraints.
+
+  ## Robotics
+  - Mobile robotic arm attached to category 1B.
+  - Independent navigation and robotic arm engines.
+  - Three-dimensional manipulation simulation.
+  - Individual product placement.
+  - Pallet packing must consider weight, dimensions,
+    support surfaces, fragility and stability.
+
+  ## Engineering
+  - Test-driven development.
+  - Python type annotations.
+  - Rust strongly typed data structures.
+  - SI units for physical measurements.
+  - Deterministic simulation with configurable seeds.
+  - Versioned data and communication contracts.
+  - No undocumented physical assumptions.
+  - No real hardware actuation during simulation phases.
+  - Industrial safety requires independent validation.
+
+rules:
+  proposal:
+    - Define the objective and scope.
+    - Identify dependencies.
+    - Explicitly define non-goals.
+    - Identify unresolved decisions.
+
+  specs:
+    - Use testable requirements.
+    - Define Given/When/Then scenarios.
+    - Include failure and boundary conditions.
+    - Define measurable acceptance criteria.
+
+  design:
+    - Describe module boundaries.
+    - Define public interfaces.
+    - Document data models and algorithms.
+    - Explain technical trade-offs.
+    - Identify configuration parameters.
+
+  tasks:
+    - Write tests before implementation.
+    - Split work into atomic tasks.
+    - Include validation commands.
+    - Do not implement unrelated functionality.
+    - Do not mark untested functionality as complete.
+    - Update documentation before completion.

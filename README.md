@@ -1,0 +1,103 @@
+# IntraCore
+
+IntraCore est un projet de simulation d’entrepôts multisites et d’orchestration de flotte. Le premier changement fournit un backend Python exécutable et une application de bureau native en Rust.
+
+## Arborescence
+
+| Répertoire | Rôle |
+| --- | --- |
+| `backend/` | Service Python et socle des futurs moteurs métier et de simulation |
+| `frontend/` | Application de bureau Rust, état d’interface et rendu |
+| `contracts/` | Emplacements des schémas et événements de communication |
+| `configuration/` | Emplacements des données métier configurables |
+| `docs/` | Architecture, conception et décisions techniques |
+| `openspec/` | Spécifications et changements en cours |
+| `scripts/` et `.github/workflows/` | Emplacements de l’automatisation |
+
+## Développement sous Windows
+
+Utiliser PowerShell depuis le dossier du projet. Les deux applications ont chacune leur environnement, leur fichier de verrouillage et leurs commandes de développement.
+
+### Backend Python
+
+Installer uv, puis ouvrir un nouveau terminal pour actualiser le `PATH`. La version d’uv utilisée pour la validation est 0.13.10. [Installation d’uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+```powershell
+winget install --exact --id astral-sh.uv
+```
+
+Depuis `backend/`, installer Python 3.12 et synchroniser l’environnement à partir de `uv.lock`.
+
+```powershell
+uv python install 3.12
+uv sync --locked
+```
+
+FastAPI fournit l’API HTTP, Pydantic valide le modèle de réponse et Uvicorn exécute le service ASGI. uv_build installe le package `intracore`. pytest et HTTPX2, utilisé par le client de test de Starlette via FastAPI, couvrent le contrat HTTP. Ruff vérifie le style et Mypy vérifie le typage. [Client de test Starlette](https://starlette.dev/testclient/)
+
+Lancer le backend depuis `backend/`.
+
+```powershell
+uv run --locked uvicorn intracore.main:app --host 127.0.0.1 --port 8000
+```
+
+Dans un second terminal, vérifier que le service renvoie HTTP `200` et `{"status":"ok"}`. Arrêter le serveur avec `Ctrl+C` dans son terminal.
+
+```powershell
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/health
+```
+
+Depuis `backend/`, exécuter les tests et les vérifications.
+
+```powershell
+uv run --locked pytest
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked mypy --strict intracore tests
+```
+
+Pour appliquer le formatage, utiliser `uv run --locked ruff format .`.
+
+### Frontend Rust
+
+Installer rustup avec la cible hôte Windows MSVC, ainsi que les outils C++ MSVC et le SDK Windows. La charge de travail Visual Studio « Développement Desktop en C++ » installe ces composants. Depuis `frontend/`, rustup utilise Rust 1.100.0, Rustfmt et Clippy d’après `rust-toolchain.toml`. [Prérequis Windows MSVC](https://rust-lang.github.io/rustup/installation/windows-msvc.html)
+
+Compiler l’application et ses dépendances à partir de `Cargo.lock`.
+
+```powershell
+cargo build --locked
+```
+
+eframe ouvre la fenêtre native, fournit egui pour le rendu de l’interface et utilise le moteur Glow. La fonctionnalité AccessKit expose l’interface aux outils d’accessibilité du système.
+
+Dans une session graphique Windows, lancer l’application depuis `frontend/` avec le backend arrêté. Vérifier que la fenêtre « IntraCore » s’ouvre et répond, puis la fermer et vérifier que `$LASTEXITCODE` vaut `0`.
+
+```powershell
+cargo run --locked
+```
+
+Depuis `frontend/`, exécuter les tests et les vérifications.
+
+```powershell
+cargo test --locked
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+Pour appliquer le formatage, utiliser `cargo fmt --all`.
+
+## Périmètre actuel
+
+Le socle se limite au contrat de santé HTTP et à la fenêtre native de démarrage. Il fonctionne localement sans équipement industriel. La simulation, les échanges métier et l’interface opérationnelle seront définis dans les changements suivants. [Architecture initiale](docs/architecture/overview.md)
+
+## Workflow OpenSpec
+
+Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
+
+Avec Node.js et npm installés, configurer les workflows Codex depuis la racine du dépôt. [Installation d’OpenSpec](https://github.com/Fission-AI/OpenSpec/blob/main/docs/installation.md)
+
+```powershell
+npm install -g '@fission-ai/openspec@2.2.0'
+openspec init --tools codex --profile core
+openspec validate --specs --strict
+```

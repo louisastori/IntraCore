@@ -1,0 +1,74 @@
+# IntraCore — Feuille de route
+
+**1/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [`initialize-project` est archivé.](openspec/changes/archive/2026-11-30-initialize-project/tasks.md)
+
+## Phase 01 — Fondations techniques (1/5)
+
+- [x] Initialisation de l’architecture Python et Rust — `initialize-project`
+- [ ] Infrastructure de tests et qualité du code — `setup-testing-infrastructure`
+- [ ] Modèles de données communs — `define-domain-models`
+- [ ] API REST et WebSocket — `implement-api-communication`
+- [ ] Structure graphique principale — `create-desktop-ui-shell`
+
+## Phase 02 — Configuration multisite (0/5)
+
+- [ ] Création et gestion des sites — `implement-site-management`
+- [ ] Éditeur graphique d’entrepôt — `implement-warehouse-editor`
+- [ ] Génération paramétrique des racks — `implement-rack-generation`
+- [ ] Génération des allées et intersections — `implement-aisle-generation`
+- [ ] Validation géométrique des sites — `implement-site-validation`
+
+## Phase 03 — Navigation et simulation (0/8)
+
+- [ ] Catalogue des chariots Jungheinrich — `implement-vehicle-catalog`
+- [ ] Cinématique des véhicules — `implement-vehicle-kinematics`
+- [ ] Graphe de navigation — `implement-navigation-graph`
+- [ ] Navigation en serpent des 1B — `implement-serpentine-navigation`
+- [ ] Navigation bidirectionnelle des 5 — `implement-bidirectional-navigation`
+- [ ] Changement de voie et positionnement latéral — `implement-lane-changing`
+- [ ] Calcul des enveloppes de manœuvre — `implement-swept-envelope`
+- [ ] Horloge et moteur de simulation — `implement-simulation-clock`
+
+## Phase 04 — Gestion du trafic (0/5)
+
+- [ ] Détection des collisions simulées — `implement-collision-detection`
+- [ ] Réservation dynamique des espaces — `implement-traffic-reservations`
+- [ ] Priorité des chariots 5 — `implement-forklift-priority`
+- [ ] Gestion des blocages — `implement-deadlock-management`
+- [ ] Supervision graphique de la flotte — `implement-fleet-supervision`
+
+## Phase 05 — Stockage et commandes (0/5)
+
+- [ ] Catalogue des articles — `implement-product-catalog`
+- [ ] Gestion des palettes monoproduit — `implement-pallet-inventory`
+- [ ] Stockage et déstockage — `implement-rack-storage`
+- [ ] Réapprovisionnement du niveau N0 — `implement-replenishment`
+- [ ] Gestion des commandes magasins — `implement-store-orders`
+
+## Phase 06 — Robotique embarquée (0/4)
+
+- [ ] Modèle 3D du bras robotisé — `implement-robotic-arm-model`
+- [ ] Cinématique directe et inverse — `implement-arm-kinematics`
+- [ ] Prélèvement individuel des articles — `implement-robotic-picking`
+- [ ] Coordination du bras et du chariot 1B — `implement-mobile-arm-coordination`
+
+## Phase 07 — Palettisation intelligente (0/3)
+
+- [ ] Placement tridimensionnel des articles — `implement-3d-pallet-packing`
+- [ ] Évaluation de la stabilité des charges — `implement-pallet-stability`
+- [ ] Optimisation du parcours et du chargement — `implement-order-route-optimization`
+
+## Phase 08 — Intégration globale (0/1)
+
+- [ ] Simulation complète et statistiques — `implement-warehouse-digital-twin`
+
+## Premier MVP
+
+- Créer un entrepôt de dimensions personnalisées et générer ses racks et ses allées.
+- Ajouter des chariots Jungheinrich, simuler leurs déplacements et afficher leur position et leur orientation en temps réel.
+- Appliquer la navigation en serpent aux 1B et autoriser la circulation bidirectionnelle des 5.
+- Permettre les changements de voie et les croisements lorsque le dégagement est suffisant.
+- Appliquer la priorité des chariots 5 sous réserve des contrôles de collision.
+- Détecter les collisions et les blocages simulés.
+
+Le bras robotisé fonctionnel et la palettisation intelligente sont prévus après ce MVP.

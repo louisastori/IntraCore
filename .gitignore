@@ -1,0 +1,17 @@
+# Python tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/backend/build/
+/backend/dist/
+
+# Cargo build output
+/frontend/target/
+
+# Local configuration and design inputs
+.env
+/stitch_intracore.zip
