@@ -1,11 +1,11 @@
 # IntraCore — Feuille de route
 
-**1/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [`initialize-project` est archivé.](openspec/changes/archive/2026-11-30-initialize-project/tasks.md)
+**2/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-11-30-setup-testing-infrastructure/tasks.md)
 
-## Phase 01 — Fondations techniques (1/5)
+## Phase 01 — Fondations techniques (2/5)
 
 - [x] Initialisation de l’architecture Python et Rust — `initialize-project`
-- [ ] Infrastructure de tests et qualité du code — `setup-testing-infrastructure`
+- [x] Infrastructure de tests et qualité du code — `setup-testing-infrastructure`
 - [ ] Modèles de données communs — `define-domain-models`
 - [ ] API REST et WebSocket — `implement-api-communication`
 - [ ] Structure graphique principale — `create-desktop-ui-shell`

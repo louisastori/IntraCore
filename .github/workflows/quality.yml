@@ -1,0 +1,74 @@
+name: Quality checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Python
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: backend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.10"
+          enable-cache: false
+
+      - name: Install Python
+        run: uv python install
+
+      - name: Sync locked dependencies
+        run: uv sync --locked
+
+      - name: Run pytest
+        run: uv run --locked pytest
+
+      - name: Check formatting with Ruff
+        run: uv run --locked ruff format --check .
+
+      - name: Lint with Ruff
+        run: uv run --locked ruff check .
+
+      - name: Check types with Mypy
+        run: uv run --locked mypy --strict intracore tests
+
+  frontend:
+    name: Frontend Rust
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build with locked dependencies
+        run: cargo build --locked
+
+      - name: Run Rust tests
+        run: cargo test --locked
+
+      - name: Check formatting with Rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings

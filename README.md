@@ -86,6 +86,18 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Pour appliquer le formatage, utiliser `cargo fmt --all`.
 
+## Contrôles GitHub Actions
+
+Le [workflow Quality checks](.github/workflows/quality.yml) se déclenche sur les pull requests vers `main` et les pushes sur `main`. Dans l’onglet **Checks** d’une pull request ou **Actions** du dépôt, ouvrir le job en échec et sélectionner l’étape signalée pour voir son journal.
+
+**Backend Python** exécute les commandes de la section Backend Python depuis `backend/`. **Frontend Rust** exécute la compilation et les commandes de contrôle de la section Frontend Rust depuis `frontend/`. Pour reproduire un échec, exécuter la commande du journal depuis le dossier indiqué. Si `--locked` signale un décalage, vérifier que la modification du manifeste est accompagnée du fichier de verrouillage correspondant.
+
+Pour vérifier la syntaxe du workflow, installer actionlint et lancer la commande suivante depuis la racine du dépôt. [Installation d’actionlint](https://github.com/rhysd/actionlint/blob/main/docs/install.md#winget)
+
+```powershell
+actionlint .github/workflows/quality.yml
+```
+
 ## Périmètre actuel
 
 Le socle se limite au contrat de santé HTTP et à la fenêtre native de démarrage. Il fonctionne localement sans équipement industriel. La simulation, les échanges métier et l’interface opérationnelle seront définis dans les changements suivants. [Architecture initiale](docs/architecture/overview.md)
