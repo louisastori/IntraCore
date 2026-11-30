@@ -1,0 +1,31 @@
+{
+  "schema_version": "1",
+  "sites": [
+    {
+      "id": "site-demo",
+      "name": "Entrepôt de démonstration",
+      "dimensions": { "length_m": 40.0, "width_m": 25.0, "height_m": 8.0 }
+    },
+    {
+      "id": "site-reserve",
+      "name": "Site de réserve",
+      "dimensions": { "length_m": 25.0, "width_m": 18.0, "height_m": 7.0 }
+    }
+  ],
+  "vehicles": [
+    {
+      "id": "chariot-1b-demo",
+      "site_id": "site-demo",
+      "model_id": "model-1b-demo",
+      "category": "1B",
+      "pose": { "x_m": 5.0, "y_m": 4.0, "heading_rad": 0.0 }
+    },
+    {
+      "id": "chariot-5-demo",
+      "site_id": "site-demo",
+      "model_id": "model-5-demo",
+      "category": "5",
+      "pose": { "x_m": 10.0, "y_m": 6.0, "heading_rad": 1.57 }
+    }
+  ]
+}

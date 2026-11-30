@@ -1,0 +1,28 @@
+# Contrats de données IntraCore
+
+## Instantané multisite v1
+
+Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.
+
+| Objet | Champs |
+| --- | --- |
+| Site | `id`, `name`, `dimensions` |
+| Dimensions | `length_m`, `width_m`, `height_m`, en mètres et strictement positives |
+| Véhicule | `id`, `site_id`, `model_id`, `category` (`1B` ou `5`), `pose` |
+| Pose | `x_m`, `y_m` en mètres, `heading_rad` en radians |
+
+Chaque site possède son repère local. L’origine désigne un coin du site, l’axe X suit la longueur et l’axe Y suit la largeur. L’angle croît dans le sens trigonométrique depuis X. Python valide l’unicité des identifiants et la présence du site de chaque véhicule.
+
+Le schéma JSON est généré depuis le modèle Pydantic et les tests Python vérifient son alignement. Les tests Python et Rust utilisent le même exemple fictif. [Schéma v1](schemas/warehouse-snapshot-v1.schema.json) · [Exemple](examples/warehouse-snapshot-v1.json)
+
+Pour régénérer le schéma depuis `backend/`, exécuter ces commandes PowerShell après modification du modèle et relancer les tests. Une modification incompatible exige une nouvelle version de contrat.
+
+```powershell
+$schema = uv run --locked python -m intracore.domain
+if ($LASTEXITCODE -ne 0) { throw "La génération du schéma a échoué." }
+[IO.File]::WriteAllText(
+    (Join-Path (Get-Location).Path '../contracts/schemas/warehouse-snapshot-v1.schema.json'),
+    (($schema -join "`n") + "`n"),
+    [Text.UTF8Encoding]::new($false)
+)
+```

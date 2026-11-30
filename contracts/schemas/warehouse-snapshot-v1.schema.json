@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:intracore:warehouse-snapshot:1",
+  "$defs": {
+    "SiteDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "dimensions": {
+          "$ref": "#/$defs/SiteDimensions"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "dimensions"
+      ],
+      "title": "SiteDefinition",
+      "type": "object"
+    },
+    "SiteDimensions": {
+      "additionalProperties": false,
+      "properties": {
+        "length_m": {
+          "exclusiveMinimum": 0,
+          "title": "Length M",
+          "type": "number"
+        },
+        "width_m": {
+          "exclusiveMinimum": 0,
+          "title": "Width M",
+          "type": "number"
+        },
+        "height_m": {
+          "exclusiveMinimum": 0,
+          "title": "Height M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "length_m",
+        "width_m",
+        "height_m"
+      ],
+      "title": "SiteDimensions",
+      "type": "object"
+    },
+    "VehicleCategory": {
+      "enum": [
+        "1B",
+        "5"
+      ],
+      "title": "VehicleCategory",
+      "type": "string"
+    },
+    "VehiclePose": {
+      "additionalProperties": false,
+      "properties": {
+        "x_m": {
+          "title": "X M",
+          "type": "number"
+        },
+        "y_m": {
+          "title": "Y M",
+          "type": "number"
+        },
+        "heading_rad": {
+          "title": "Heading Rad",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x_m",
+        "y_m",
+        "heading_rad"
+      ],
+      "title": "VehiclePose",
+      "type": "object"
+    },
+    "VehicleState": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "site_id": {
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Site Id",
+          "type": "string"
+        },
+        "model_id": {
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Model Id",
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/VehicleCategory"
+        },
+        "pose": {
+          "$ref": "#/$defs/VehiclePose"
+        }
+      },
+      "required": [
+        "id",
+        "site_id",
+        "model_id",
+        "category",
+        "pose"
+      ],
+      "title": "VehicleState",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sites": {
+      "items": {
+        "$ref": "#/$defs/SiteDefinition"
+      },
+      "title": "Sites",
+      "type": "array"
+    },
+    "vehicles": {
+      "items": {
+        "$ref": "#/$defs/VehicleState"
+      },
+      "title": "Vehicles",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "sites",
+    "vehicles"
+  ],
+  "title": "WarehouseSnapshot",
+  "type": "object"
+}
