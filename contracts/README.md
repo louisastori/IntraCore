@@ -54,6 +54,13 @@ fournies par l’appelant et décrivent un modèle de simulation.
 les solutions atteignables ordonnées par distance articulaire à la
 référence, ou un tableau vide lorsque la portée ou les butées l’empêchent.
 
+`GET /api/v1/sites/{site_id}/orders/{order_id}/picks` liste les unités servies.
+`POST` reçoit `pick_id`, `vehicle_id`, `bay_id`, `model`, `source` et
+`destination` dans le repère du véhicule. Il valide la charge et la portée
+et décompte une unité du N0. Répéter une requête identique avec le même
+`pick_id` retourne son reçu. Une palette épuisée reste identifiable dans
+l’inventaire et libère son emplacement de prélèvement.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

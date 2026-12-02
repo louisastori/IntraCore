@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**30/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-arm-kinematics/tasks.md)
+**31/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-robotic-picking/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -45,11 +45,11 @@
 - [x] Réapprovisionnement du niveau N0 — `implement-replenishment`
 - [x] Gestion des commandes magasins — `implement-store-orders`
 
-## Phase 06 — Robotique embarquée (2/4)
+## Phase 06 — Robotique embarquée (3/4)
 
 - [x] Modèle 3D du bras robotisé — `implement-robotic-arm-model`
 - [x] Cinématique directe et inverse — `implement-arm-kinematics`
-- [ ] Prélèvement individuel des articles — `implement-robotic-picking`
+- [x] Prélèvement individuel des articles — `implement-robotic-picking`
 - [ ] Coordination du bras et du chariot 1B — `implement-mobile-arm-coordination`
 
 ## Phase 07 — Palettisation intelligente (0/3)

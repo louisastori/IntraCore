@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from intracore.domain import Identifier, PositiveMeters, PositiveQuantity
 from intracore.product_catalog import ProductFiles, Sku
+from intracore.robotic_arm import JointAngles
 from intracore.site_management import require_site
 from intracore.storage import write_json_atomic
 from intracore.transport import SnapshotStore
@@ -19,7 +20,7 @@ class Pallet(BaseModel):
 
     id: Identifier
     sku: Sku
-    quantity: PositiveQuantity
+    quantity: Annotated[int, Field(ge=0, strict=True)]
     length_m: PositiveMeters
     width_m: PositiveMeters
     height_m: PositiveMeters
@@ -32,6 +33,31 @@ class RackLocation(BaseModel):
     level_id: Annotated[str, Field(pattern=r"^N(0|[1-9][0-9]*)$")]
 
 
+class ReceivedPallet(Pallet):
+    quantity: PositiveQuantity
+
+
+class PickReceipt(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    pick_id: Identifier
+    order_id: Identifier
+    vehicle_id: Identifier
+    bay_id: Identifier
+    pallet_id: Identifier
+    sku: Sku
+    remaining_on_pallet: Annotated[int, Field(ge=0)]
+    source_angles: JointAngles
+    destination_angles: JointAngles
+
+
+class PickRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    fingerprint: str
+    receipt: PickReceipt
+
+
 class PalletInventory(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,6 +66,7 @@ class PalletInventory(BaseModel):
     pallets: tuple[Pallet, ...] = ()
     assignments: dict[Identifier, Sku] = Field(default_factory=dict)
     locations: dict[Identifier, RackLocation] = Field(default_factory=dict)
+    picks: tuple[PickRecord, ...] = ()
 
     @model_validator(mode="after")
     def unique_pallets(self) -> Self:
@@ -56,6 +83,15 @@ class PalletInventory(BaseModel):
                 raise ValueError(
                     "L’emplacement ne correspond pas à la palette et son SKU."
                 )
+        if any(
+            pallet.quantity == 0 and pallet.id in self.locations
+            for pallet in self.pallets
+        ):
+            raise ValueError("Une palette vide demeure dans un emplacement.")
+        if len(
+            {(pick.receipt.order_id, pick.receipt.pick_id) for pick in self.picks}
+        ) != len(self.picks):
+            raise ValueError("Identifiant de prélèvement dupliqué.")
         return self
 
 
@@ -96,7 +132,7 @@ def pallet_router(
             ) from error
 
     @router.post("", status_code=HTTPStatus.CREATED)
-    async def receive(site_id: str, pallet: Pallet) -> Pallet:
+    async def receive(site_id: str, pallet: ReceivedPallet) -> Pallet:
         current = await inventory(site_id)
         if any(existing.id == pallet.id for existing in current.pallets):
             raise HTTPException(HTTPStatus.CONFLICT, "Cette palette existe déjà.")

@@ -23,6 +23,7 @@ from intracore.rack_storage import protect_stock, stock_router
 from intracore.racks import RackPattern
 from intracore.replenishment import replenishment_router
 from intracore.robotic_arm import arm_reference_router
+from intracore.robotic_picking import Picking, picking_router
 from intracore.simulation_sessions import simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
@@ -49,6 +50,7 @@ def configure_sites(
     racks = RackPatternFiles(repository.path)
     aisles = AisleFiles(repository.path)
     pallets = PalletFiles(repository.path)
+    orders = OrderFiles(repository.path)
 
     def site_patterns(site: SiteDefinition) -> tuple[RackPattern, ...]:
         return racks.patterns(site, layouts.read(site))
@@ -89,8 +91,9 @@ def configure_sites(
     application.include_router(pallet_router(state, pallets, products))
     application.include_router(stock_router(state, pallets, products, site_patterns))
     application.include_router(replenishment_router(state, pallets, site_patterns))
+    application.include_router(store_order_router(state, orders, products))
     application.include_router(
-        store_order_router(state, OrderFiles(repository.path), products)
+        picking_router(Picking(state, pallets, products, orders))
     )
 
     def obstacle_map(site: SiteDefinition) -> dict[str, Bounds]:

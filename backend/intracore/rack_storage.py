@@ -211,7 +211,8 @@ def stock_router(
                         HTTPStatus.NOT_FOUND, "Emplacement introuvable."
                     )
                 if (
-                    warehouse.assignments.get(target.bay_id) != pallet.sku
+                    pallet.quantity == 0
+                    or warehouse.assignments.get(target.bay_id) != pallet.sku
                     or not geometry.fits(pallet)
                     or target in locations.values()
                 ):
