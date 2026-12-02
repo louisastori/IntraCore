@@ -48,6 +48,12 @@ Il renvoie les deux capsules définies par leurs coordonnées aux angles nuls.
 X avance avec le chariot, Y pointe à gauche et Z monte. Les dimensions sont
 fournies par l’appelant et décrivent un modèle de simulation.
 
+`POST /api/v1/robotic-arm/forward` reçoit `model` et `angles` et retourne
+`tip` et `segments`. `POST /api/v1/robotic-arm/inverse` reçoit `model`,
+`target` en mètres et éventuellement `reference` en radians. Il retourne
+les solutions atteignables ordonnées par distance articulaire à la
+référence, ou un tableau vide lorsque la portée ou les butées l’empêchent.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

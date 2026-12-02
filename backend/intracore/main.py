@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from intracore.aisle_configuration import AisleFiles, aisle_router, checked_network
 from intracore.aisles import AisleNetwork, AislePlan, Bounds
+from intracore.arm_kinematics import arm_kinematics_router
 from intracore.collision_detection import fixed_obstacles
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
@@ -131,6 +132,7 @@ def create_app(
     application.get("/health")(health)
     application.include_router(snapshot_router(state))
     application.include_router(arm_reference_router())
+    application.include_router(arm_kinematics_router())
     if repository is not None:
         products = ProductFiles(repository.path.with_name("products-v1.json"))
         application.include_router(product_router(products))
