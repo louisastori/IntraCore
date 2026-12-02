@@ -8,6 +8,13 @@ Un article définit `sku`, `name`, `length_m`, `width_m`, `height_m`, `mass_kg`,
 `orientation` (`upright` ou `any`) et, si elle est connue, `max_top_load_kg`.
 Le fichier versionné `products-v1.json` est enregistré à côté de la configuration locale des sites.
 
+## Palettes reçues v1
+
+`GET /api/v1/sites/{site_id}/pallets` renvoie `schema_version`, `site_id` et
+`pallets`. `POST` sur la même route reçoit une palette avec `id`, `sku`,
+`quantity` entière positive et l’enveloppe chargée `length_m`, `width_m`,
+`height_m`. Le site conserve un inventaire local séparé.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

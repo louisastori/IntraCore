@@ -15,6 +15,7 @@ from intracore.aisles import AisleNetwork, AislePlan, Bounds
 from intracore.collision_detection import fixed_obstacles
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
+from intracore.pallet_inventory import PalletFiles, pallet_router
 from intracore.product_catalog import ProductFiles, product_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.racks import RackPattern
@@ -117,8 +118,10 @@ def create_app(
     application.include_router(snapshot_router(state))
     if repository is not None:
         configure_sites(application, state, repository)
+        products = ProductFiles(repository.path.with_name("products-v1.json"))
+        application.include_router(product_router(products))
         application.include_router(
-            product_router(ProductFiles(repository.path.with_name("products-v1.json")))
+            pallet_router(state, PalletFiles(repository.path), products)
         )
         application.include_router(
             catalog_router(CatalogFiles.local(repository.path, vehicle_catalog))
