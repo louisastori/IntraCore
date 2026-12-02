@@ -73,3 +73,9 @@ Toutes les routes d’allées partent de `/api/v1/sites/{site_id}/aisles`.
 Le corps d’écriture contient `schema_version` égal à `"1"`, `site_id` et la liste `aisles`. Chaque entrée contient `id`, `kind` (`internal` ou `main`), `start`, `end` et `width_m`. Les points contiennent `x_m` et `y_m`. Les réponses incluent les définitions normalisées, les emprises, les deux voies et les jonctions. Les emprises utilisent `min_x_m`, `max_x_m`, `min_y_m` et `max_y_m`. Une jonction par débouché peut avoir une emprise de longueur nulle sur l’un des axes.
 
 Le dossier `sites-v1-aisles/` conserve les définitions à côté du fichier de sites. Les données invalides renvoient HTTP `422`, les conflits géométriques HTTP `409` et un site absent HTTP `404`. Un conflit lors de l’édition du plan, du bâtiment ou des racks préserve la configuration enregistrée.
+
+### Diagnostic géométrique
+
+`GET /api/v1/sites/{site_id}/validation` retourne `schema_version` égal à `"1"`, `site_id` et la liste `diagnostics`. Chaque entrée contient `code`, `severity` (`error` ou `warning`), un `message` en français et des `references` vers les éléments concernés. Chaque référence fournit `kind` (`zone`, `bay` ou `aisle`) et `id`.
+
+Le rapport liste les erreurs avant les avertissements, puis les trie par code et par référence. Une liste vide signifie qu’aucune anomalie géométrique n’a été détectée. La consultation laisse les fichiers du site intacts. Un site absent renvoie HTTP `404` et une configuration enregistrée illisible renvoie HTTP `500`.

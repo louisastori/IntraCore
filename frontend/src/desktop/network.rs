@@ -9,10 +9,12 @@ use crate::aisles::AisleNetwork;
 use crate::domain::WarehouseSnapshot;
 use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
+use crate::validation::ValidationReport;
 
 use super::aisle_editor::{AisleOperation, AisleRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
+use super::validation_report::ValidationRequest;
 
 pub enum BackendEvent {
     Snapshot(WarehouseSnapshot),
@@ -40,6 +42,10 @@ pub enum BackendEvent {
         sequence: u64,
         result: Result<AisleNetwork, String>,
     },
+    Validation {
+        sequence: u64,
+        result: Result<ValidationReport, String>,
+    },
 }
 
 pub enum BackendCommand {
@@ -55,6 +61,7 @@ pub enum BackendCommand {
     },
     Racks(RackRequest),
     Aisles(AisleRequest),
+    ValidateSite(ValidationRequest),
 }
 
 pub struct BackendMonitor {
@@ -187,6 +194,10 @@ async fn handle_commands(
                     result,
                 }
             }
+            BackendCommand::ValidateSite(request) => BackendEvent::Validation {
+                sequence: request.sequence,
+                result: client.validate_site(&request.site_id).await,
+            },
         };
         if !send(sender, context, event) {
             return;

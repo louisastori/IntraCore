@@ -15,7 +15,8 @@ from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.racks import RackPattern
-from intracore.site_management import SnapshotFile, site_router
+from intracore.site_management import SnapshotFile, require_site, site_router
+from intracore.site_validation import ValidationReport, validate_site
 from intracore.transport import SnapshotStore, snapshot_router
 
 
@@ -70,6 +71,20 @@ def configure_sites(
         rack_patterns_router(state, layouts, racks, protect_rack_change)
     )
     application.include_router(aisle_router(state, aisles, calculate))
+
+    @application.get("/api/v1/sites/{site_id}/validation")
+    async def validation(site_id: str) -> ValidationReport:
+        site = require_site(state, site_id)
+        try:
+            plan = layouts.read(site)
+            rack_parameters = racks.read(site)
+            aisle_plan = aisles.read(site)
+        except (OSError, ValueError) as error:
+            raise HTTPException(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "Impossible de lire la configuration géométrique du site.",
+            ) from error
+        return validate_site(site, plan, rack_parameters, aisle_plan)
 
 
 def create_app(

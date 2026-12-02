@@ -128,6 +128,8 @@ Utiliser **Configurer les allées** pour tracer les axes principaux et les allé
 
 Le calcul des travées et des allées suit les axes du plan. Les deux voies virtuelles et les jonctions décrivent la géométrie de la simulation. Les règles de sens, de croisement et de dégagement de manœuvre seront ajoutées avec la navigation.
 
+Utiliser **Vérifier le plan** dans le panneau **Sites** pour analyser la configuration enregistrée. Le rapport identifie les erreurs d’emprise, les zones qui se chevauchent, les éléments manquants et les groupes d’allées isolés. La vérification se fait en lecture seule et porte sur la géométrie du site.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

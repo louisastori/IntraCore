@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from intracore.domain import Identifier, PositiveMeters, SiteDefinition
+from intracore.geometry import GeometryReference, PlacementError
 from intracore.layout import BOUNDARY_TOLERANCE_M, Coordinate, LayoutKind, SiteLayout
 
 MAX_LOCATIONS = 10_000
@@ -70,7 +71,7 @@ class RackPattern(BaseModel):
     bays: tuple[RackBay, ...]
 
 
-class RackPlacementError(ValueError):
+class RackPlacementError(PlacementError):
     """Les paramètres ne respectent pas le plan du site."""
 
 
@@ -113,7 +114,10 @@ def _axis(
     zone_id: str,
 ) -> tuple[Interval, ...]:
     if offset + count * size + (count - 1) * gap - limit > BOUNDARY_TOLERANCE_M:
-        raise RackPlacementError(f"Les racks dépassent la zone {zone_id}.")
+        raise RackPlacementError(
+            f"Les racks dépassent la zone {zone_id}.",
+            GeometryReference(kind="zone", id=zone_id),
+        )
     starts = (origin + offset + index * size + index * gap for index in range(count))
     return tuple((start, start + size) for start in starts)
 
@@ -141,10 +145,14 @@ def _grids(
     for zone_id, settings in sorted(configurations.items()):
         zone = zones.get(zone_id)
         if zone is None or zone.kind != LayoutKind.RACK_AREA:
-            raise RackPlacementError(f"La zone de stockage {zone_id} est requise.")
+            raise RackPlacementError(
+                f"La zone de stockage {zone_id} est requise.",
+                GeometryReference(kind="zone", id=zone_id),
+            )
         if settings.level_heights_m[-1] > site.dimensions.height_m:
             raise RackPlacementError(
-                f"Un niveau de {zone_id} dépasse la hauteur du site."
+                f"Un niveau de {zone_id} dépasse la hauteur du site.",
+                GeometryReference(kind="zone", id=zone_id),
             )
         bay_axis = (settings.bay_length_m, settings.bay_gap_m, settings.bays_per_row)
         row_axis = (settings.bay_depth_m, settings.row_gap_m, settings.rows)
@@ -161,7 +169,9 @@ def _grids(
             for other_id, other in others.items():
                 if grid.overlaps(other):
                     raise RackPlacementError(
-                        f"Les racks de {zone_id} recouvrent {other_id}."
+                        f"Les racks de {zone_id} recouvrent {other_id}.",
+                        GeometryReference(kind="zone", id=zone_id),
+                        GeometryReference(kind="zone", id=other_id),
                     )
         grids[zone_id] = grid
     return grids

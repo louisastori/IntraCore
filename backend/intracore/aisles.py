@@ -6,6 +6,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from intracore.domain import Identifier, PositiveMeters, SiteDefinition
+from intracore.geometry import GeometryKind, GeometryReference, PlacementError
 from intracore.layout import BOUNDARY_TOLERANCE_M, Coordinate, LayoutKind, SiteLayout
 from intracore.racks import RackPattern
 
@@ -44,6 +45,14 @@ class Bounds(_MetricModel):
             > BOUNDARY_TOLERANCE_M
             and min(self.max_y_m, other.max_y_m) - max(self.min_y_m, other.min_y_m)
             > BOUNDARY_TOLERANCE_M
+        )
+
+    def contains(self, other: Self) -> bool:
+        return (
+            self.min_x_m - other.min_x_m <= BOUNDARY_TOLERANCE_M
+            and self.min_y_m - other.min_y_m <= BOUNDARY_TOLERANCE_M
+            and other.max_x_m - self.max_x_m <= BOUNDARY_TOLERANCE_M
+            and other.max_y_m - self.max_y_m <= BOUNDARY_TOLERANCE_M
         )
 
 
@@ -102,7 +111,7 @@ class AisleNetwork(_MetricModel):
     junctions: tuple[Junction, ...]
 
 
-class AislePlacementError(ValueError):
+class AislePlacementError(PlacementError):
     """Un couloir est incompatible avec la géométrie du site."""
 
 
@@ -134,7 +143,8 @@ def _build_aisle(definition: AisleDefinition) -> Aisle:
         upper = bounds.model_copy(update={"min_x_m": center})
     if not low_edge < center < high_edge:
         raise AislePlacementError(
-            f"La largeur de {definition.id} est trop petite pour son axe."
+            f"La largeur de {definition.id} est trop petite pour son axe.",
+            GeometryReference(kind="aisle", id=definition.id),
         )
     return Aisle(
         definition=definition,
@@ -158,7 +168,9 @@ def _junctions(aisles: tuple[Aisle, ...]) -> tuple[Junction, ...]:
         if first.definition.horizontal() == second.definition.horizontal():
             if has_length and has_width:
                 raise AislePlacementError(
-                    f"Les allées parallèles {first_id} et {second_id} se recouvrent."
+                    f"Les allées parallèles {first_id} et {second_id} se recouvrent.",
+                    GeometryReference(kind="aisle", id=first_id),
+                    GeometryReference(kind="aisle", id=second_id),
                 )
         elif has_length or has_width:
             junctions.append(
@@ -180,13 +192,17 @@ def build_network(
     aisles = tuple(
         _build_aisle(aisle) for aisle in sorted(definition.aisles, key=lambda a: a.id)
     )
-    fixed = [
-        (zone.id, Bounds.rectangle(zone.x_m, zone.y_m, zone.length_m, zone.width_m))
+    fixed: list[tuple[GeometryKind, str, Bounds]] = [
+        (
+            "zone",
+            zone.id,
+            Bounds.rectangle(zone.x_m, zone.y_m, zone.length_m, zone.width_m),
+        )
         for zone in (plan.elements if plan else ())
         if zone.kind != LayoutKind.RACK_AREA
     ]
     fixed.extend(
-        (bay.id, Bounds.rectangle(bay.x_m, bay.y_m, bay.length_m, bay.width_m))
+        ("bay", bay.id, Bounds.rectangle(bay.x_m, bay.y_m, bay.length_m, bay.width_m))
         for pattern in patterns
         for bay in pattern.bays
     )
@@ -199,12 +215,15 @@ def build_network(
             or edge.max_y_m - site.dimensions.width_m > BOUNDARY_TOLERANCE_M
         ):
             raise AislePlacementError(
-                f"L’allée {aisle.definition.id} dépasse le périmètre du site."
+                f"L’allée {aisle.definition.id} dépasse le périmètre du site.",
+                GeometryReference(kind="aisle", id=aisle.definition.id),
             )
-        for element_id, bounds in fixed:
+        for kind, element_id, bounds in fixed:
             if edge.overlaps(bounds):
                 raise AislePlacementError(
-                    f"L’allée {aisle.definition.id} recouvre {element_id}."
+                    f"L’allée {aisle.definition.id} recouvre {element_id}.",
+                    GeometryReference(kind="aisle", id=aisle.definition.id),
+                    GeometryReference(kind=kind, id=element_id),
                 )
     return AisleNetwork(
         schema_version=definition.schema_version,

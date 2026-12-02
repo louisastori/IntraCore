@@ -37,6 +37,11 @@ class LayoutElement(BaseModel):
     length_m: PositiveMeters
     width_m: PositiveMeters
 
+    def outside_site(self, site: SiteDefinition) -> bool:
+        return _exceeds(self.x_m + self.length_m, site.dimensions.length_m) or _exceeds(
+            self.y_m + self.width_m, site.dimensions.width_m
+        )
+
 
 class SiteLayout(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -53,12 +58,7 @@ class SiteLayout(BaseModel):
         return self
 
     def outside_site(self, site: SiteDefinition) -> LayoutElement | None:
-        for zone in self.elements:
-            if _exceeds(zone.x_m + zone.length_m, site.dimensions.length_m) or _exceeds(
-                zone.y_m + zone.width_m, site.dimensions.width_m
-            ):
-                return zone
-        return None
+        return next((zone for zone in self.elements if zone.outside_site(site)), None)
 
 
 def _exceeds(edge: float, limit: float) -> bool:

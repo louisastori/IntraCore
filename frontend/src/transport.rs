@@ -13,6 +13,7 @@ use crate::aisles::{AisleNetwork, AislePlan};
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::layout::SiteLayout;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
+use crate::validation::ValidationReport;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -75,6 +76,11 @@ impl WarehouseClient {
     pub async fn fetch_layout(&self, site_id: &str) -> Result<SiteLayout, String> {
         let url = self.sites_url(&[site_id, "layout"])?;
         send_json(self.http.get(url), "Le plan du site est invalide.").await
+    }
+
+    pub async fn validate_site(&self, site_id: &str) -> Result<ValidationReport, String> {
+        let url = self.sites_url(&[site_id, "validation"])?;
+        send_json(self.http.get(url), "Le rapport géométrique est invalide.").await
     }
 
     pub async fn save_layout(&self, plan: &SiteLayout) -> Result<SiteLayout, String> {

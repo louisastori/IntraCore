@@ -53,6 +53,7 @@ pub enum PlanAction {
     EditLayout(String),
     EditRacks,
     ConfigureAisles,
+    ValidateSite(String),
 }
 
 pub fn show(
@@ -190,6 +191,13 @@ fn site_list(
         .clicked()
     {
         return Some(PlanAction::ConfigureAisles);
+    }
+    if let Some(site) = state.site()
+        && ui
+            .add_enabled(available, egui::Button::new("Vérifier le plan"))
+            .clicked()
+    {
+        return Some(PlanAction::ValidateSite(site.id.clone()));
     }
     None
 }

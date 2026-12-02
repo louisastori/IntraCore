@@ -5,6 +5,7 @@ mod launcher;
 mod layout_editor;
 mod network;
 mod rack_editor;
+mod validation_report;
 mod view;
 
 use eframe::egui::{self, ViewportBuilder};
@@ -18,6 +19,7 @@ use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
 use network::{BackendCommand, BackendEvent, BackendMonitor};
 use rack_editor::{RackOperation, RackRequest, RackWorkspace};
+use validation_report::ValidationWorkspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -152,6 +154,7 @@ struct Workspace {
     site_requested: bool,
     racks: RackWorkspace,
     aisles: AisleWorkspace,
+    validation: ValidationWorkspace,
 }
 
 impl Workspace {
@@ -210,6 +213,7 @@ impl Workspace {
 
     fn synchronize_site(&mut self) {
         let id = self.state.site().map(|site| site.id.clone());
+        self.validation.select_site(id.as_deref());
         if self.racks.select_site(id.as_deref()) {
             self.aisles.select_site(id.as_deref());
             self.layout_sequence += 1;
@@ -305,6 +309,9 @@ impl eframe::App for Workspace {
                 }
                 BackendEvent::Racks { sequence, result } => self.racks.receive(sequence, result),
                 BackendEvent::Aisles { sequence, result } => self.aisles.receive(sequence, result),
+                BackendEvent::Validation { sequence, result } => {
+                    self.validation.receive(sequence, result)
+                }
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
@@ -359,7 +366,9 @@ impl eframe::App for Workspace {
                     .or(self.aisles.error.as_deref()),
                 racks: &self.racks.patterns,
                 preview: self.racks.preview(),
-                configuration_busy: self.racks.busy() || self.aisles.busy(),
+                configuration_busy: self.racks.busy()
+                    || self.aisles.busy()
+                    || self.validation.is_open(),
                 aisles: self.aisles.rendered(),
             },
         );
@@ -375,8 +384,22 @@ impl eframe::App for Workspace {
                 self.aisles.open();
             }
             Some(view::PlanAction::ConfigureAisles) => self.request_aisles(),
+            Some(view::PlanAction::ValidateSite(id)) => {
+                let request = self.validation.begin(&id);
+                let sequence = request.sequence;
+                if self
+                    .monitor
+                    .commands
+                    .send(BackendCommand::ValidateSite(request))
+                    .is_err()
+                {
+                    self.validation
+                        .receive(sequence, Err("Le backend est indisponible.".into()));
+                }
+            }
             None => {}
         }
+        self.validation.show(ui.ctx());
         if let Some(editor) = &mut self.editor {
             let command = editor.show(ui.ctx());
             if let Some(command) = command
@@ -421,6 +444,7 @@ pub fn launch() -> eframe::Result {
                 site_requested: false,
                 racks: RackWorkspace::default(),
                 aisles: AisleWorkspace::default(),
+                validation: ValidationWorkspace::default(),
             }))
         }),
     );
