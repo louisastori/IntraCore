@@ -150,6 +150,8 @@ Le module `traffic_reservations` conserve les engagements d’emprise dans des f
 
 Le module `forklift_priority` examine les demandes 5 avant les 1B. Il écarte les mouvements qui présentent un contact détecté et conserve les engagements précédents des autres véhicules.
 
+Le module `deadlock_management` repère les attentes circulaires et libère seulement des engagements futurs, en choisissant d’abord un 1B quand il peut céder. Une reprise demande une nouvelle proposition vérifiée.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

@@ -76,6 +76,15 @@ class ReservationBook:
     def release(self, vehicle_id: str) -> None:
         self._by_vehicle.pop(vehicle_id, None)
 
+    def release_future(self, vehicle_id: str) -> int:
+        schedule = self._by_vehicle.get(vehicle_id, ())
+        active = tuple(item for item in schedule if item.start_ms <= self._now_ms)
+        if active:
+            self._by_vehicle[vehicle_id] = active
+        else:
+            self.release(vehicle_id)
+        return len(schedule) - len(active)
+
     def reservations(self) -> tuple[tuple[str, TimedOccupancy], ...]:
         return tuple(
             (vehicle_id, item)
