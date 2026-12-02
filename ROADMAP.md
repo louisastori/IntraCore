@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**32/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-mobile-arm-coordination/tasks.md)
+**33/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-3d-pallet-packing/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -52,9 +52,9 @@
 - [x] Prélèvement individuel des articles — `implement-robotic-picking`
 - [x] Coordination du bras et du chariot 1B — `implement-mobile-arm-coordination`
 
-## Phase 07 — Palettisation intelligente (0/3)
+## Phase 07 — Palettisation intelligente (1/3)
 
-- [ ] Placement tridimensionnel des articles — `implement-3d-pallet-packing`
+- [x] Placement tridimensionnel des articles — `implement-3d-pallet-packing`
 - [ ] Évaluation de la stabilité des charges — `implement-pallet-stability`
 - [ ] Optimisation du parcours et du chargement — `implement-order-route-optimization`
 

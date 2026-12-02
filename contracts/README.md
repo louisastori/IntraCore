@@ -68,6 +68,15 @@ Le corps remplace `source` par `session_id`, `expected_tick` et un `side`
 Après un mouvement, envoyer un pas d’immobilité avant de prélever. Le reçu
 reste consultable dans `GET /picks` de la commande.
 
+## Placement tridimensionnel
+
+`POST /api/v1/pallet-packing` prend un objet `pallet` avec `length_m`,
+`width_m`, `height_m`, `max_load_kg` et jusqu’à 256 `items` composés d’un
+`id` unique et d’un objet `product`. Il retourne les `placements` et leurs
+boîtes orientées, les identifiants `unplaced` et `mass_kg`. La hauteur
+part de la surface de la palette. Le calcul choisit des points candidats
+et peut laisser des unités non placées.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.
