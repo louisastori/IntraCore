@@ -87,3 +87,9 @@ Le rapport liste les erreurs avant les avertissements, puis les trie par code et
 Chaque profil indique le fabricant, la désignation, la variante, le rôle de simulation et le caractère provisoire. Dans `nominal`, `laden` et `unladen`, chaque cote présente associe sa `value` en unités SI à un `source_id` déclaré dans `sources`. Les cotes inconnues sont facultatives. Le rayon nominal `Wa` est une cote constructeur distincte des rayons renseignés séparément à vide et en charge.
 
 Pour ajouter des profils, créer un fichier facultatif `vehicle-models-v1.json` à côté du fichier d’état des sites et utiliser la structure du catalogue livré. Les identifiants et alias doivent être uniques dans tout le catalogue. Une extension invalide renvoie HTTP `500` sur les lectures du catalogue. Un identifiant de modèle inconnu renvoie HTTP `404`. [Catalogue de référence](../configuration/vehicles/jungheinrich/models-v1.json)
+
+### Horloge et sessions simulées
+
+Les routes de session partent de `/api/v1/sites/{site_id}/simulation`. `POST` reçoit le pas entier `step_ms` et les `profiles` cinématiques par identifiant de véhicule. La réponse contient `session_id`, `step_ms` et `frame` avec `tick`, `elapsed_ms` et l’instantané v1 de ce site. `GET` relit cette réponse. `DELETE` ferme la session sur présentation du `session_id` dans la requête.
+
+`POST /step` reçoit `session_id`, `expected_tick` et les commandes par identifiant dans `commands`. Une commande fournit `speed_m_s`, `steering_rad` et `load` (`laden` ou `unladen`). Un numéro périmé renvoie HTTP `409`. Une commande invalide renvoie HTTP `422` avant tout déplacement. Les états de la session restent en mémoire, indépendamment des fichiers des sites.

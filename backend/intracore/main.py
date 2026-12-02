@@ -16,6 +16,7 @@ from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.racks import RackPattern
+from intracore.simulation_sessions import simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
 from intracore.transport import SnapshotStore, snapshot_router
@@ -108,6 +109,7 @@ def create_app(
     application.include_router(snapshot_router(state))
     if repository is not None:
         configure_sites(application, state, repository)
+        application.include_router(simulation_router(state))
         application.include_router(
             catalog_router(CatalogFiles.local(repository.path, vehicle_catalog))
         )
