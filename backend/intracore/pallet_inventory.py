@@ -7,13 +7,11 @@ from typing import Annotated, Literal, Self
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from intracore.domain import Identifier, PositiveMeters
+from intracore.domain import Identifier, PositiveMeters, PositiveQuantity
 from intracore.product_catalog import ProductFiles, Sku
 from intracore.site_management import require_site
 from intracore.storage import write_json_atomic
 from intracore.transport import SnapshotStore
-
-PositiveQuantity = Annotated[int, Field(gt=0, strict=True)]
 
 
 class Pallet(BaseModel):

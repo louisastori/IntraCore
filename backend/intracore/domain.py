@@ -10,6 +10,7 @@ Identifier = Annotated[str, Field(strict=True, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 PositiveMeters = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 FiniteNumber = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+PositiveQuantity = Annotated[int, Field(gt=0, strict=True)]
 
 
 class _DomainModel(BaseModel):
