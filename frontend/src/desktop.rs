@@ -1,4 +1,6 @@
+mod aisle_editor;
 mod editor;
+mod form;
 mod launcher;
 mod layout_editor;
 mod network;
@@ -10,6 +12,7 @@ use eframe::egui::{self, ViewportBuilder};
 use crate::WINDOW_TITLE;
 use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
 use crate::layout::SiteLayout;
+use aisle_editor::{AisleOperation, AisleRequest, AisleWorkspace};
 use editor::SiteEditor;
 use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
@@ -148,6 +151,7 @@ struct Workspace {
     layout_sequence: u64,
     site_requested: bool,
     racks: RackWorkspace,
+    aisles: AisleWorkspace,
 }
 
 impl Workspace {
@@ -170,6 +174,25 @@ impl Workspace {
         }
     }
 
+    fn send_aisle_request(&mut self, request: AisleRequest) {
+        let sequence = request.sequence;
+        if self
+            .monitor
+            .commands
+            .send(BackendCommand::Aisles(request))
+            .is_err()
+        {
+            self.aisles
+                .receive(sequence, Err("Le backend est indisponible.".into()));
+        }
+    }
+
+    fn request_aisles(&mut self) {
+        if let Some(request) = self.aisles.begin(AisleOperation::Load) {
+            self.send_aisle_request(request);
+        }
+    }
+
     fn request_layout(&mut self, id: String, edit: bool) {
         self.layout_sequence += 1;
         self.layout_error = None;
@@ -188,6 +211,7 @@ impl Workspace {
     fn synchronize_site(&mut self) {
         let id = self.state.site().map(|site| site.id.clone());
         if self.racks.select_site(id.as_deref()) {
+            self.aisles.select_site(id.as_deref());
             self.layout_sequence += 1;
             self.saved_layout = None;
             self.layout_editor = None;
@@ -206,6 +230,9 @@ impl Workspace {
             }
             if !self.racks.busy() {
                 self.request_racks();
+            }
+            if !self.aisles.busy() {
+                self.request_aisles();
             }
         }
     }
@@ -277,6 +304,7 @@ impl eframe::App for Workspace {
                     }
                 }
                 BackendEvent::Racks { sequence, result } => self.racks.receive(sequence, result),
+                BackendEvent::Aisles { sequence, result } => self.aisles.receive(sequence, result),
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
@@ -307,6 +335,9 @@ impl eframe::App for Workspace {
         {
             self.send_rack_request(request);
         }
+        if let Some(request) = self.aisles.show(ui.ctx()) {
+            self.send_aisle_request(request);
+        }
         let layout = self
             .layout_editor
             .as_ref()
@@ -321,10 +352,15 @@ impl eframe::App for Workspace {
                 plan: layout,
                 editing: self.layout_editor.is_some(),
                 loading: self.layout_loading,
-                error: self.layout_error.as_deref().or(self.racks.error.as_deref()),
+                error: self
+                    .layout_error
+                    .as_deref()
+                    .or(self.racks.error.as_deref())
+                    .or(self.aisles.error.as_deref()),
                 racks: &self.racks.patterns,
                 preview: self.racks.preview(),
-                racks_busy: self.racks.busy(),
+                configuration_busy: self.racks.busy() || self.aisles.busy(),
+                aisles: self.aisles.rendered(),
             },
         );
         self.synchronize_site();
@@ -335,6 +371,10 @@ impl eframe::App for Workspace {
                     self.racks.open(layout);
                 }
             }
+            Some(view::PlanAction::ConfigureAisles) if self.aisles.saved.is_some() => {
+                self.aisles.open();
+            }
+            Some(view::PlanAction::ConfigureAisles) => self.request_aisles(),
             None => {}
         }
         if let Some(editor) = &mut self.editor {
@@ -380,6 +420,7 @@ pub fn launch() -> eframe::Result {
                 layout_sequence: 0,
                 site_requested: false,
                 racks: RackWorkspace::default(),
+                aisles: AisleWorkspace::default(),
             }))
         }),
     );

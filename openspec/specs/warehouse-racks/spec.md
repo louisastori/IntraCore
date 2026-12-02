@@ -44,3 +44,11 @@ Le bureau SHALL permettre de prévisualiser, d’enregistrer et de retirer une c
 - **THEN** les six travées sont visibles pendant la prévisualisation et aucun emplacement n’est enregistré.
 - **WHEN** l’utilisateur enregistre ensuite une configuration valide et redémarre le bureau
 - **THEN** la configuration et les emplacements réapparaissent sur le site concerné uniquement.
+
+### Requirement: Keep aisle space clear when configuring racks
+Le backend SHALL refuser une configuration de racks dont une travée recouvre une allée déjà enregistrée. Le bureau SHALL afficher les empreintes des travées enregistrées en vert.
+
+#### Scenario: Rangée déplacée vers une allée enregistrée
+- **GIVEN** une allée enregistrée et une rangée de travées visibles en vert à côté de cette allée
+- **WHEN** un changement de décalage place une travée dans l’emprise de l’allée
+- **THEN** le changement de racks est refusé et l’implantation précédente est conservée.

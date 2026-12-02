@@ -2,11 +2,12 @@ use eframe::egui::{self, Context, DragValue, Ui};
 
 use crate::layout::{LayoutElement, LayoutKind, SiteLayout};
 
-const KINDS: [LayoutKind; 4] = [
+const KINDS: [LayoutKind; 5] = [
     LayoutKind::Receiving,
     LayoutKind::Dispatch,
     LayoutKind::RackArea,
     LayoutKind::Obstacle,
+    LayoutKind::Wrapping,
 ];
 
 pub struct LayoutEditor {

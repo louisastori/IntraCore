@@ -1,5 +1,6 @@
 use eframe::egui::{self, Context, Ui};
 
+use super::form::{field, meters};
 use crate::layout::{LayoutKind, SiteLayout};
 use crate::racks::{RackOrientation, RackParameters, RackPattern, SiteRacks};
 
@@ -285,16 +286,6 @@ impl RackForm {
                 .map_err(|_| format!("Saisis un nombre entier pour {field}."))
         }
 
-        fn meters(value: &str, field: &str) -> Result<f64, String> {
-            value
-                .trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .ok()
-                .filter(|number| number.is_finite())
-                .ok_or_else(|| format!("Saisis une valeur en mètres pour {field}."))
-        }
-
         let mut level_heights_m = vec![0.0];
         for value in self.reserve.split_whitespace() {
             level_heights_m.push(meters(value, "les hauteurs de réserve")?);
@@ -334,13 +325,6 @@ impl RackForm {
             });
         ui.label("N0 est à 0 m. Sépare les hauteurs de réserve par des espaces.");
     }
-}
-
-fn field(ui: &mut Ui, label: &str, value: &mut String) {
-    let response = ui.label(label);
-    ui.add(egui::TextEdit::singleline(value).desired_width(100.0))
-        .labelled_by(response.id);
-    ui.end_row();
 }
 
 #[cfg(test)]

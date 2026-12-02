@@ -124,7 +124,9 @@ Sélectionner un site puis **Modifier le plan** pour charger ses zones. **Ajoute
 
 Après avoir enregistré une **Zone de stockage** dans le plan, choisir **Configurer les racks** et sélectionner la zone. Renseigner les dimensions des travées, les écarts et les décalages en mètres, puis choisir l’orientation X ou Y. Le niveau N0 est à 0 m et les hauteurs de réserve, si renseignées, se séparent par des espaces. Utiliser **Prévisualiser** pour vérifier l’implantation sur le plan, puis **Enregistrer les racks** pour la retrouver après redémarrage. Le retrait d’une zone configurée nécessite de retirer ses racks depuis ce même formulaire.
 
-Le calcul couvre les zones rectangulaires et les racks alignés sur les axes du plan. Enregistrer les largeurs de circulation et vérifier les dégagements de manœuvre relèvent des futurs changements sur les allées et la navigation simulée.
+Utiliser **Configurer les allées** pour tracer les axes principaux et les allées internes. Renseigner deux extrémités horizontales ou verticales et la largeur du couloir en mètres. **Prévisualiser les allées** montre le réseau et ses jonctions. **Enregistrer les allées** le conserve pour le site. Pour placer une croix de filmage, ajouter une zone de catégorie **Filmage** dans **Modifier le plan**.
+
+Le calcul des travées et des allées suit les axes du plan. Les deux voies virtuelles et les jonctions décrivent la géométrie de la simulation. Les règles de sens, de croisement et de dégagement de manœuvre seront ajoutées avec la navigation.
 
 ## Workflow OpenSpec
 

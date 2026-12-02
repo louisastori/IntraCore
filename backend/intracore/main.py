@@ -3,13 +3,18 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from intracore.layout import LayoutFiles, layout_router
+from intracore.aisle_configuration import AisleFiles, aisle_router, checked_network
+from intracore.aisles import AisleNetwork, AislePlan
+from intracore.domain import SiteDefinition
+from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
+from intracore.racks import RackPattern
 from intracore.site_management import SnapshotFile, site_router
 from intracore.transport import SnapshotStore, snapshot_router
 
@@ -20,6 +25,51 @@ class HealthResponse(BaseModel):
 
 async def health() -> HealthResponse:
     return HealthResponse(status="ok")
+
+
+def configure_sites(
+    application: FastAPI, state: SnapshotStore, repository: SnapshotFile
+) -> None:
+    layouts = LayoutFiles(repository.path)
+    racks = RackPatternFiles(repository.path)
+    aisles = AisleFiles(repository.path)
+
+    def calculate(site: SiteDefinition, network: AislePlan) -> AisleNetwork:
+        if not network.aisles:
+            return checked_network(site, network)
+        plan = layouts.read(site)
+        return checked_network(site, network, plan, racks.patterns(site, plan))
+
+    def protect_rack_change(
+        site: SiteDefinition, plan: SiteLayout, patterns: tuple[RackPattern, ...]
+    ) -> None:
+        network = aisles.read(site)
+        if network.aisles:
+            checked_network(site, network, plan, patterns)
+
+    def protect_plan_change(site: SiteDefinition, plan: SiteLayout) -> None:
+        network = aisles.read(site)
+        if network.aisles:
+            checked_network(site, network, plan, racks.patterns(site, plan))
+        else:
+            racks.validate_plan(site, plan)
+
+    def protect_site_change(site: SiteDefinition) -> None:
+        plan = layouts.read(site)
+        zone = plan.outside_site(site)
+        if zone is not None:
+            raise HTTPException(
+                HTTPStatus.CONFLICT,
+                f"Le redimensionnement couperait la zone {zone.id}.",
+            )
+        protect_plan_change(site, plan)
+
+    application.include_router(site_router(state, repository, protect_site_change))
+    application.include_router(layout_router(state, layouts, protect_plan_change))
+    application.include_router(
+        rack_patterns_router(state, layouts, racks, protect_rack_change)
+    )
+    application.include_router(aisle_router(state, aisles, calculate))
 
 
 def create_app(
@@ -37,13 +87,7 @@ def create_app(
     application.get("/health")(health)
     application.include_router(snapshot_router(state))
     if repository is not None:
-        layouts = LayoutFiles(repository.path)
-        racks = RackPatternFiles(repository.path, layouts)
-        application.include_router(
-            site_router(state, repository, racks.validate_resize)
-        )
-        application.include_router(layout_router(state, layouts, racks.validate_plan))
-        application.include_router(rack_patterns_router(state, layouts, racks))
+        configure_sites(application, state, repository)
     return application
 
 

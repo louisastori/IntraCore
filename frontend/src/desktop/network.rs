@@ -5,10 +5,12 @@ use std::time::Duration;
 use eframe::egui::Context;
 use tokio::sync::{mpsc as async_mpsc, oneshot};
 
+use crate::aisles::AisleNetwork;
 use crate::domain::WarehouseSnapshot;
 use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
 
+use super::aisle_editor::{AisleOperation, AisleRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
 
@@ -34,6 +36,10 @@ pub enum BackendEvent {
         sequence: u64,
         result: Result<RackResult, String>,
     },
+    Aisles {
+        sequence: u64,
+        result: Result<AisleNetwork, String>,
+    },
 }
 
 pub enum BackendCommand {
@@ -48,6 +54,7 @@ pub enum BackendCommand {
         plan: SiteLayout,
     },
     Racks(RackRequest),
+    Aisles(AisleRequest),
 }
 
 pub struct BackendMonitor {
@@ -165,6 +172,17 @@ async fn handle_commands(
             BackendCommand::Racks(request) => {
                 let result = handle_racks(client, &request.site_id, request.operation).await;
                 BackendEvent::Racks {
+                    sequence: request.sequence,
+                    result,
+                }
+            }
+            BackendCommand::Aisles(request) => {
+                let result = match request.operation {
+                    AisleOperation::Load => client.fetch_aisles(&request.site_id).await,
+                    AisleOperation::Preview(plan) => client.preview_aisles(&plan).await,
+                    AisleOperation::Save(plan) => client.save_aisles(&plan).await,
+                };
+                BackendEvent::Aisles {
                     sequence: request.sequence,
                     result,
                 }

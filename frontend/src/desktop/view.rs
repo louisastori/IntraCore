@@ -3,6 +3,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 
+use crate::aisles::{AisleKind, AisleNetwork};
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
 use crate::layout::{LayoutKind, SiteLayout};
 use crate::racks::RackPattern;
@@ -18,6 +19,10 @@ const MUTED: Color32 = Color32::from_rgb(157, 171, 201);
 const EDGE: Color32 = Color32::from_rgb(53, 67, 92);
 const CYAN: Color32 = Color32::from_rgb(76, 215, 246);
 const AMBER: Color32 = Color32::from_rgb(255, 185, 95);
+const LOGISTICS_BLUE: Color32 = Color32::from_rgb(112, 173, 248);
+const RACK_GREEN: Color32 = Color32::from_rgb(121, 205, 150);
+const MAIN_RED: Color32 = Color32::from_rgb(225, 105, 109);
+const AISLE_FILL: Color32 = Color32::from_rgb(43, 48, 57);
 
 pub fn configure(context: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -40,12 +45,14 @@ pub struct LayoutView<'a> {
     pub error: Option<&'a str>,
     pub racks: &'a [RackPattern],
     pub preview: Option<&'a RackPattern>,
-    pub racks_busy: bool,
+    pub configuration_busy: bool,
+    pub aisles: Option<&'a AisleNetwork>,
 }
 
 pub enum PlanAction {
     EditLayout(String),
     EditRacks,
+    ConfigureAisles,
 }
 
 pub fn show(
@@ -133,7 +140,7 @@ fn site_list(
         && editor.is_none()
         && !layout.editing
         && !layout.loading
-        && !layout.racks_busy;
+        && !layout.configuration_busy;
     if ui
         .add_enabled(available, egui::Button::new("Créer un site"))
         .clicked()
@@ -174,6 +181,15 @@ fn site_list(
             .clicked()
     {
         return Some(PlanAction::EditRacks);
+    }
+    if ui
+        .add_enabled(
+            available && state.site().is_some(),
+            egui::Button::new("Configurer les allées"),
+        )
+        .clicked()
+    {
+        return Some(PlanAction::ConfigureAisles);
     }
     None
 }
@@ -244,7 +260,7 @@ fn supervision(
         ui.label(format!("{} véhicule(s)", state.vehicles().count()));
     });
     ui.add_space(7.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.colored_label(CYAN, "Catégorie 1B");
         ui.colored_label(AMBER, "Catégorie 5");
         let rack_count: usize = layout
@@ -255,6 +271,16 @@ fn supervision(
             .sum();
         if rack_count > 0 {
             ui.label(format!("{rack_count} travée(s) enregistrée(s)"));
+        }
+        if let Some(network) = layout
+            .aisles
+            .filter(|network| network.site_id == site.id && !network.aisles.is_empty())
+        {
+            ui.label(format!(
+                "{} allée(s) · {} jonction(s)",
+                network.aisles.len(),
+                network.junctions.len()
+            ));
         }
         if state.source() == Source::Backend && matches!(connection, ConnectionStatus::Unavailable)
         {
@@ -323,40 +349,110 @@ fn show_map<'a>(
             plan.bottom() - plan.height() * (y / site.dimensions.width_m) as f32,
         )
     };
+    let metric_rect =
+        |left, bottom, right, top| Rect::from_min_max(project(left, top), project(right, bottom));
+    let plan_painter = painter.with_clip_rect(plan);
     if let Some(layout) = layout.plan.filter(|layout| layout.site_id == site.id) {
-        let zone_painter = painter.with_clip_rect(plan);
-        for zone in &layout.elements {
-            let bottom_left = project(zone.x_m, zone.y_m);
-            let top_right = project(zone.x_m + zone.length_m, zone.y_m + zone.width_m);
-            if !bottom_left.is_finite() || !top_right.is_finite() {
-                continue;
-            }
-            let zone_rect = Rect::from_min_max(
-                Pos2::new(bottom_left.x, top_right.y),
-                Pos2::new(top_right.x, bottom_left.y),
+        let zones = layout
+            .elements
+            .iter()
+            .filter(|zone| zone.kind != LayoutKind::Wrapping);
+        let stations = layout
+            .elements
+            .iter()
+            .filter(|zone| zone.kind == LayoutKind::Wrapping);
+        for zone in zones.chain(stations) {
+            let zone_rect = metric_rect(
+                zone.x_m,
+                zone.y_m,
+                zone.x_m + zone.length_m,
+                zone.y_m + zone.width_m,
             );
-            if !zone_rect.is_positive() {
+            if !zone_rect.is_finite() || !zone_rect.is_positive() {
                 continue;
             }
             let color = match zone.kind {
-                LayoutKind::Receiving => CYAN,
-                LayoutKind::Dispatch => AMBER,
-                LayoutKind::RackArea => Color32::from_rgb(160, 173, 255),
-                LayoutKind::Obstacle => Color32::from_rgb(255, 138, 142),
+                LayoutKind::Receiving | LayoutKind::Dispatch | LayoutKind::Wrapping => {
+                    LOGISTICS_BLUE
+                }
+                LayoutKind::RackArea => RACK_GREEN,
+                LayoutKind::Obstacle => Color32::from_rgb(255, 74, 83),
             };
-            zone_painter.rect_filled(zone_rect, 0.0, color.gamma_multiply(0.23));
-            zone_painter.rect_stroke(zone_rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
-            zone_painter.text(
-                zone_rect.center(),
-                Align2::CENTER_CENTER,
-                &zone.id,
-                FontId::monospace(11.0),
-                color,
+            plan_painter.rect_filled(zone_rect, 0.0, color.gamma_multiply(0.23));
+            plan_painter.rect_stroke(zone_rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+            match zone.kind {
+                LayoutKind::Wrapping => {
+                    ui.interact(
+                        zone_rect.intersect(plan),
+                        ui.scope_id().with(("filmage", &zone.id)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text("Filmage");
+                    let radius = (zone_rect.width().min(zone_rect.height()) * 0.3).min(10.0);
+                    let center = zone_rect.center();
+                    for direction in [-1.0, 1.0] {
+                        let offset = Vec2::new(radius, direction * radius);
+                        plan_painter.line_segment(
+                            [center - offset, center + offset],
+                            Stroke::new(2.0, INK),
+                        );
+                    }
+                }
+                _ => {
+                    let label = match zone.kind {
+                        LayoutKind::Receiving | LayoutKind::Dispatch => zone.kind.label(),
+                        _ => &zone.id,
+                    };
+                    plan_painter.text(
+                        zone_rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::monospace(11.0),
+                        color,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(network) = layout.aisles.filter(|network| network.site_id == site.id) {
+        for aisle in &network.aisles {
+            let bounds = &aisle.bounds;
+            let rect = metric_rect(
+                bounds.min_x_m,
+                bounds.min_y_m,
+                bounds.max_x_m,
+                bounds.max_y_m,
             );
+            if !rect.is_finite() || !rect.is_positive() {
+                continue;
+            }
+            let (fill, edge) = match aisle.definition.kind {
+                AisleKind::Internal => (AISLE_FILL, MUTED),
+                AisleKind::Main => (MAIN_RED.gamma_multiply(0.42), MAIN_RED),
+            };
+            plan_painter.rect_filled(rect, 0.0, fill);
+            plan_painter.rect_stroke(rect, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+            let start = &aisle.definition.start;
+            let end = &aisle.definition.end;
+            plan_painter.line_segment(
+                [project(start.x_m, start.y_m), project(end.x_m, end.y_m)],
+                Stroke::new(1.0, edge.gamma_multiply(0.5)),
+            );
+        }
+        for junction in &network.junctions {
+            let bounds = &junction.bounds;
+            let rect = metric_rect(
+                bounds.min_x_m,
+                bounds.min_y_m,
+                bounds.max_x_m,
+                bounds.max_y_m,
+            );
+            if rect.is_finite() {
+                plan_painter.circle_filled(rect.center(), 2.5, INK);
+            }
         }
     }
     let preview = layout.preview.filter(|pattern| pattern.site_id == site.id);
-    let rack_painter = painter.with_clip_rect(plan);
     for pattern in layout
         .racks
         .iter()
@@ -369,18 +465,18 @@ fn show_map<'a>(
         let color = if preview.is_some_and(|draft| draft.zone_id == pattern.zone_id) {
             Color32::from_rgb(206, 214, 119)
         } else {
-            Color32::from_rgb(141, 168, 255)
+            RACK_GREEN
         };
         for bay in &pattern.bays {
-            let bottom_left = project(bay.x_m, bay.y_m);
-            let top_right = project(bay.x_m + bay.length_m, bay.y_m + bay.width_m);
-            let rect = Rect::from_min_max(
-                Pos2::new(bottom_left.x, top_right.y),
-                Pos2::new(top_right.x, bottom_left.y),
+            let rect = metric_rect(
+                bay.x_m,
+                bay.y_m,
+                bay.x_m + bay.length_m,
+                bay.y_m + bay.width_m,
             );
             if rect.is_finite() && rect.is_positive() {
-                rack_painter.rect_filled(rect, 0.0, color.gamma_multiply(0.55));
-                rack_painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+                plan_painter.rect_filled(rect, 0.0, color.gamma_multiply(0.55));
+                plan_painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
             }
         }
     }

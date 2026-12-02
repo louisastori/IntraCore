@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
+use crate::aisles::{AisleNetwork, AislePlan};
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::layout::SiteLayout;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
@@ -85,6 +86,21 @@ impl WarehouseClient {
         .await
     }
 
+    pub async fn fetch_aisles(&self, site_id: &str) -> Result<AisleNetwork, String> {
+        let url = self.sites_url(&[site_id, "aisles"])?;
+        send_json(self.http.get(url), INVALID_AISLES).await
+    }
+
+    pub async fn preview_aisles(&self, plan: &AislePlan) -> Result<AisleNetwork, String> {
+        let url = self.sites_url(&[&plan.site_id, "aisles", "preview"])?;
+        send_json(self.http.post(url).json(plan), INVALID_AISLES).await
+    }
+
+    pub async fn save_aisles(&self, plan: &AislePlan) -> Result<AisleNetwork, String> {
+        let url = self.sites_url(&[&plan.site_id, "aisles"])?;
+        send_json(self.http.put(url).json(plan), INVALID_AISLES).await
+    }
+
     pub async fn fetch_racks(&self, site_id: &str) -> Result<SiteRacks, String> {
         let url = self.sites_url(&[site_id, "rack-patterns"])?;
         send_json(self.http.get(url), "La liste des racks est invalide.").await
@@ -140,6 +156,7 @@ impl WarehouseClient {
 
 const INVALID_RACK_PARAMETERS: &str =
     "Vérifie les dimensions positives, les écarts, les décalages et l’ordre des niveaux.";
+const INVALID_AISLES: &str = "Vérifie les identifiants uniques, les axes horizontaux ou verticaux et les largeurs positives.";
 
 async fn send_json<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,

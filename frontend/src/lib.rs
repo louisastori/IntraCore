@@ -1,3 +1,4 @@
+pub mod aisles;
 pub mod desktop;
 pub mod domain;
 pub mod layout;

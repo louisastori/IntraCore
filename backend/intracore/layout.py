@@ -24,6 +24,7 @@ class LayoutKind(StrEnum):
     DISPATCH = "dispatch"
     RACK_AREA = "rack_area"
     OBSTACLE = "obstacle"
+    WRAPPING = "wrapping"
 
 
 class LayoutElement(BaseModel):

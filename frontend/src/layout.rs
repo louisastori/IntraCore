@@ -9,6 +9,7 @@ pub enum LayoutKind {
     Dispatch,
     RackArea,
     Obstacle,
+    Wrapping,
 }
 
 impl LayoutKind {
@@ -18,6 +19,7 @@ impl LayoutKind {
             Self::Dispatch => "Expédition",
             Self::RackArea => "Zone de stockage",
             Self::Obstacle => "Obstacle",
+            Self::Wrapping => "Filmage",
         }
     }
 }

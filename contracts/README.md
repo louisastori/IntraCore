@@ -45,7 +45,7 @@ Les deux écritures utilisent la forme `SiteDefinition`. Le backend publie l’i
 
 ### Plans de site
 
-`GET /api/v1/sites/{site_id}/layout` et `PUT /api/v1/sites/{site_id}/layout` utilisent un document `SiteLayout` avec `schema_version` égal à `"1"`, `site_id` et le tableau `elements`. Chaque zone contient `id`, `kind`, `x_m`, `y_m`, `length_m` et `width_m`. Le coin bas gauche reprend le repère du site. Les catégories sont `receiving`, `dispatch`, `rack_area` et `obstacle`.
+`GET /api/v1/sites/{site_id}/layout` et `PUT /api/v1/sites/{site_id}/layout` utilisent un document `SiteLayout` avec `schema_version` égal à `"1"`, `site_id` et le tableau `elements`. Chaque zone contient `id`, `kind`, `x_m`, `y_m`, `length_m` et `width_m`. Le coin bas gauche reprend le repère du site. Les catégories sont `receiving`, `dispatch`, `rack_area`, `obstacle` et `wrapping`. Les fichiers existants restent lisibles. Un plan contenant `wrapping` nécessite un bureau qui reconnaît cette catégorie.
 
 Les plans sont enregistrés dans le dossier `sites-v1-layouts/` à côté du fichier `sites-v1.json`. Un site sans plan enregistré retourne un tableau vide. Le backend refuse les zones hors du périmètre et les redimensionnements qui couperaient une zone sauvegardée.
 
@@ -61,3 +61,15 @@ Toutes les routes d’implantation partent de `/api/v1/sites/{site_id}/rack-patt
 Les paramètres comprennent `orientation` (`x` ou `y`), `rows`, `bays_per_row`, `bay_length_m`, `bay_depth_m`, `bay_gap_m`, `row_gap_m`, `offset_x_m`, `offset_y_m` et `level_heights_m`. Chaque travée contient un identifiant, des coordonnées et des dimensions au sol, et ses `levels`. Un niveau fournit `id`, `height_m` et `role` (`picking` pour N0, `reserve` pour les autres).
 
 Les paramètres v1 sont stockés dans `sites-v1-racks/`, à côté du fichier de sites. Les cotes invalides renvoient HTTP `422`, les conflits géométriques HTTP `409` et les sites ou zones inexistants HTTP `404`. Le backend accepte jusqu’à 10 000 emplacements par site.
+
+### Réseaux d’allées
+
+Toutes les routes d’allées partent de `/api/v1/sites/{site_id}/aisles`.
+
+- `GET` retourne le réseau enregistré ou un réseau vide.
+- `POST /preview` calcule le réseau sans l’enregistrer.
+- `PUT` remplace la liste d’allées du site. Une liste vide retire le réseau.
+
+Le corps d’écriture contient `schema_version` égal à `"1"`, `site_id` et la liste `aisles`. Chaque entrée contient `id`, `kind` (`internal` ou `main`), `start`, `end` et `width_m`. Les points contiennent `x_m` et `y_m`. Les réponses incluent les définitions normalisées, les emprises, les deux voies et les jonctions. Les emprises utilisent `min_x_m`, `max_x_m`, `min_y_m` et `max_y_m`. Une jonction par débouché peut avoir une emprise de longueur nulle sur l’un des axes.
+
+Le dossier `sites-v1-aisles/` conserve les définitions à côté du fichier de sites. Les données invalides renvoient HTTP `422`, les conflits géométriques HTTP `409` et un site absent HTTP `404`. Un conflit lors de l’édition du plan, du bâtiment ou des racks préserve la configuration enregistrée.

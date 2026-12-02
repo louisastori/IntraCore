@@ -1,6 +1,6 @@
 """Routes et persistance des paramètres de racks propres à chaque site."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -46,9 +46,8 @@ def _placement_errors() -> Iterator[None]:
 
 
 class RackPatternFiles:
-    def __init__(self, state_path: Path, layouts: LayoutFiles) -> None:
+    def __init__(self, state_path: Path) -> None:
         self.directory = state_path.with_name(f"{state_path.stem}-racks")
-        self.layouts = layouts
 
     def read(self, site: SiteDefinition) -> dict[str, RackParameters]:
         try:
@@ -81,19 +80,20 @@ class RackPatternFiles:
         with _placement_errors():
             validate_racks(site, plan, self.read(site))
 
-    def validate_resize(self, site: SiteDefinition) -> None:
-        plan = self.layouts.read(site)
-        zone = plan.outside_site(site)
-        if zone is not None:
-            raise HTTPException(
-                HTTPStatus.CONFLICT,
-                f"Le redimensionnement couperait la zone {zone.id}.",
-            )
-        self.validate_plan(site, plan)
+    def patterns(
+        self, site: SiteDefinition, plan: SiteLayout
+    ) -> tuple[RackPattern, ...]:
+        with _placement_errors():
+            return calculate_racks(site, plan, self.read(site))
 
 
 def rack_patterns_router(
-    store: SnapshotStore, layouts: LayoutFiles, repository: RackPatternFiles
+    store: SnapshotStore,
+    layouts: LayoutFiles,
+    repository: RackPatternFiles,
+    validate_change: Callable[
+        [SiteDefinition, SiteLayout, tuple[RackPattern, ...]], None
+    ],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sites/{site_id}/rack-patterns")
 
@@ -106,8 +106,7 @@ def rack_patterns_router(
     @router.get("")
     async def list_patterns(site_id: str) -> SiteRacks:
         site = require_site(store, site_id)
-        with _placement_errors():
-            patterns = calculate_racks(site, layouts.read(site), repository.read(site))
+        patterns = repository.patterns(site, layouts.read(site))
         return SiteRacks(schema_version="1", site_id=site_id, patterns=patterns)
 
     def set_pattern(
@@ -119,6 +118,7 @@ def rack_patterns_router(
         configurations[zone_id] = parameters
         with _placement_errors():
             patterns = calculate_racks(site, plan, configurations)
+        validate_change(site, plan, patterns)
         if save:
             repository.save(site, configurations)
         return next(pattern for pattern in patterns if pattern.zone_id == zone_id)
