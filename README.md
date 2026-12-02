@@ -132,6 +132,8 @@ Utiliser **Vérifier le plan** dans le panneau **Sites** pour analyser la config
 
 Depuis **Flotte**, ouvrir **Catalogue des chariots** ou **Fiche du modèle** pour le véhicule sélectionné. Les fiches Jungheinrich provisoires précisent la configuration et la source de chaque mesure. Les champs **À préciser** restent disponibles pour renseigner les cotes du véhicule réel dans un profil local documenté. [Contrat du catalogue](contracts/README.md#catalogue-des-chariots)
 
+Le moteur Python `vehicle_kinematics` calcule le déplacement et l’emprise rectangulaire d’un chariot simulé. La pose est au centre de l’essieu fixe, le cap est en radians et les longueurs en mètres. Chaque état de charge fournit des limites de vitesse et de braquage. La conversion d’un profil requiert les deux porte-à-faux en plus de l’empattement et de la largeur. L’animation de la flotte sera raccordée avec l’horloge de simulation.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
