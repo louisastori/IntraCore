@@ -134,6 +134,8 @@ Depuis **Flotte**, ouvrir **Catalogue des chariots** ou **Fiche du modèle** pou
 
 Le moteur Python `vehicle_kinematics` calcule le déplacement et l’emprise rectangulaire d’un chariot simulé. La pose est au centre de l’essieu fixe, le cap est en radians et les longueurs en mètres. Chaque état de charge fournit des limites de vitesse et de braquage. La conversion d’un profil requiert les deux porte-à-faux en plus de l’empattement et de la largeur. L’animation de la flotte sera raccordée avec l’horloge de simulation.
 
+Le module Python `navigation_graph` construit un graphe métrique à partir des allées. Il relie les voies aux jonctions compatibles et recherche un chemin de moindre distance avec un filtre d’arcs facultatif. Les chemins décrivent des liaisons géométriques avant application des règles de circulation et de gabarit.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
