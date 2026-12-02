@@ -10,6 +10,8 @@ from intracore.geometry import GeometryKind, GeometryReference, PlacementError
 from intracore.layout import BOUNDARY_TOLERANCE_M, Coordinate, LayoutKind, SiteLayout
 from intracore.racks import RackPattern
 
+type LaneSide = Literal["low", "high"]
+
 
 class _MetricModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

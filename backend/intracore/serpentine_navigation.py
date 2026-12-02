@@ -1,15 +1,13 @@
 """Sens de circulation et parcours de référence des chariots 1B."""
 
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from intracore.aisles import AisleNetwork
+from intracore.aisles import AisleNetwork, LaneSide
 from intracore.domain import Identifier
 from intracore.navigation_graph import NavEdge, NavigationGraph, NavNode
-
-type LaneSide = Literal["low", "high"]
 
 
 class SerpentineConfig(BaseModel):

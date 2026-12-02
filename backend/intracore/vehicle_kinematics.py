@@ -17,6 +17,7 @@ SteeringLimit = Annotated[
 ]
 type Point = tuple[float, float]
 type Footprint = tuple[Point, Point, Point, Point]
+type LoadCondition = Literal["laden", "unladen"]
 
 
 class _MotionModel(BaseModel):
@@ -92,7 +93,7 @@ class MotionLimits(_MotionModel):
 class MotionCommand(_MotionModel):
     speed_m_s: FiniteNumber
     steering_rad: FiniteNumber
-    load: Literal["laden", "unladen"]
+    load: LoadCondition
 
 
 class VehicleKinematics(_MotionModel):

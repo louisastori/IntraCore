@@ -140,6 +140,8 @@ Le module `serpentine_navigation` affecte aux allées internes des sens alterné
 
 Le module `bidirectional_navigation` permet aux chariots 5 d’emprunter une voie dans les deux sens et choisit l’accès ouvert de moindre distance. Le moteur de trafic pourra exclure une allée ou des arcs pendant la simulation.
 
+Le module `lane_changing` repère le côté de prélèvement selon le sens de déplacement et calcule une trajectoire candidate entre les voies. Il utilise la largeur, la marge et la limite de braquage configurées. La simulation vérifiera ensuite l’emprise balayée et l’occupation de l’espace.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
