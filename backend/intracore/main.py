@@ -19,6 +19,7 @@ from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.mobile_arm_coordination import mobile_arm_router
 from intracore.pallet_inventory import PalletFiles, pallet_router
 from intracore.pallet_packing import packing_router
+from intracore.pallet_stability import stability_router
 from intracore.product_catalog import ProductFiles, product_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.rack_storage import protect_stock, stock_router
@@ -146,6 +147,7 @@ def create_app(
     application.include_router(arm_reference_router())
     application.include_router(arm_kinematics_router())
     application.include_router(packing_router())
+    application.include_router(stability_router())
     if repository is not None:
         products = ProductFiles(repository.path.with_name("products-v1.json"))
         application.include_router(product_router(products))

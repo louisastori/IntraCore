@@ -1,6 +1,6 @@
 """Placement orthogonal déterministe des articles sur une palette."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from math import fsum, isclose
 from typing import Annotated, Self
 
@@ -128,7 +128,11 @@ def fully_supported(box: Box, placements: Sequence[Placement]) -> bool:
 
 
 def _pack_item(
-    deck: Deck, item: PackingItem, anchors: set[Triplet], placements: list[Placement]
+    deck: Deck,
+    item: PackingItem,
+    anchors: set[Triplet],
+    placements: list[Placement],
+    accept: Callable[[Placement, Sequence[Placement]], bool] | None,
 ) -> Placement | None:
     sizes = orientations(item.product)
     for x, y, z in sorted(
@@ -144,11 +148,16 @@ def _pack_item(
                 and not any(box.overlaps(placement.box) for placement in placements)
                 and fully_supported(box, placements)
             ):
-                return Placement(item=item, box=box)
+                placement = Placement(item=item, box=box)
+                if accept is None or accept(placement, placements):
+                    return placement
     return None
 
 
-def pack(request: PackingRequest) -> PackingResult:
+def pack(
+    request: PackingRequest,
+    accept: Callable[[Placement, Sequence[Placement]], bool] | None = None,
+) -> PackingResult:
     anchors: set[Triplet] = {(0, 0, 0)}
     placements: list[Placement] = []
     unplaced = []
@@ -156,7 +165,7 @@ def pack(request: PackingRequest) -> PackingResult:
     for item in request.items:
         total = mass + item.product.mass_kg
         placement = (
-            _pack_item(request.pallet, item, anchors, placements)
+            _pack_item(request.pallet, item, anchors, placements, accept)
             if total <= request.pallet.max_load_kg
             else None
         )
@@ -181,5 +190,9 @@ def pack(request: PackingRequest) -> PackingResult:
 
 def packing_router() -> APIRouter:
     router = APIRouter(prefix="/api/v1/pallet-packing")
-    router.post("")(pack)
+
+    @router.post("")
+    def run(request: PackingRequest) -> PackingResult:
+        return pack(request)
+
     return router

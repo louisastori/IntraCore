@@ -77,6 +77,13 @@ boîtes orientées, les identifiants `unplaced` et `mass_kg`. La hauteur
 part de la surface de la palette. Le calcul choisit des points candidats
 et peut laisser des unités non placées.
 
+`POST /api/v1/pallet-packing/stability` reçoit le même objet `pallet` et les
+`placements`. Il évalue les appuis et la masse transmise aux supports et
+expose le centre de masse. `POST /api/v1/pallet-packing/stable` prend le
+même corps que le placement simple et écarte les supports sans capacité
+connue ou surchargés. Le modèle statique utilise des boîtes rigides et des
+efforts verticaux répartis par surface de contact.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.
