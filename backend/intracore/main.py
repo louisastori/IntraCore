@@ -11,7 +11,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from intracore.aisle_configuration import AisleFiles, aisle_router, checked_network
-from intracore.aisles import AisleNetwork, AislePlan
+from intracore.aisles import AisleNetwork, AislePlan, Bounds
+from intracore.collision_detection import fixed_obstacles
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
@@ -75,6 +76,12 @@ def configure_sites(
     )
     application.include_router(aisle_router(state, aisles, calculate))
 
+    def obstacle_map(site: SiteDefinition) -> dict[str, Bounds]:
+        plan = layouts.read(site)
+        return fixed_obstacles(plan, racks.patterns(site, plan))
+
+    application.include_router(simulation_router(state, obstacle_map))
+
     @application.get("/api/v1/sites/{site_id}/validation")
     async def validation(site_id: str) -> ValidationReport:
         site = require_site(state, site_id)
@@ -109,7 +116,6 @@ def create_app(
     application.include_router(snapshot_router(state))
     if repository is not None:
         configure_sites(application, state, repository)
-        application.include_router(simulation_router(state))
         application.include_router(
             catalog_router(CatalogFiles.local(repository.path, vehicle_catalog))
         )

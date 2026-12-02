@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**22/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-deadlock-management/tasks.md)
+**23/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-fleet-supervision/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -29,13 +29,13 @@
 - [x] Calcul des enveloppes de manœuvre — `implement-swept-envelope`
 - [x] Horloge et moteur de simulation — `implement-simulation-clock`
 
-## Phase 04 — Gestion du trafic (4/5)
+## Phase 04 — Gestion du trafic (5/5)
 
 - [x] Détection des collisions simulées — `implement-collision-detection`
 - [x] Réservation dynamique des espaces — `implement-traffic-reservations`
 - [x] Priorité des chariots 5 — `implement-forklift-priority`
 - [x] Gestion des blocages — `implement-deadlock-management`
-- [ ] Supervision graphique de la flotte — `implement-fleet-supervision`
+- [x] Supervision graphique de la flotte — `implement-fleet-supervision`
 
 ## Phase 05 — Stockage et commandes (0/5)
 

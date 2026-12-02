@@ -7,6 +7,7 @@ use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use crate::aisles::AisleNetwork;
 use crate::domain::WarehouseSnapshot;
+use crate::fleet_telemetry::FleetTelemetry;
 use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
 use crate::validation::ValidationReport;
@@ -16,6 +17,7 @@ use super::aisle_editor::{AisleOperation, AisleRequest};
 use super::catalog_panel::{CatalogOperation, CatalogRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
+use super::supervision_monitor::SupervisionRequest;
 use super::validation_report::ValidationRequest;
 
 pub enum BackendEvent {
@@ -52,6 +54,10 @@ pub enum BackendEvent {
         sequence: u64,
         result: Result<Vec<VehicleProfile>, String>,
     },
+    Supervision {
+        sequence: u64,
+        result: Result<FleetTelemetry, String>,
+    },
 }
 
 pub enum BackendCommand {
@@ -69,6 +75,7 @@ pub enum BackendCommand {
     Aisles(AisleRequest),
     ValidateSite(ValidationRequest),
     LoadCatalog(CatalogRequest),
+    LoadSupervision(SupervisionRequest),
 }
 
 pub struct BackendMonitor {
@@ -204,6 +211,10 @@ async fn handle_commands(
             BackendCommand::ValidateSite(request) => BackendEvent::Validation {
                 sequence: request.sequence,
                 result: client.validate_site(&request.site_id).await,
+            },
+            BackendCommand::LoadSupervision(request) => BackendEvent::Supervision {
+                sequence: request.sequence,
+                result: client.fetch_supervision(&request.site_id).await,
             },
             BackendCommand::LoadCatalog(request) => {
                 let result = match request.operation {

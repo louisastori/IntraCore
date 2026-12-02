@@ -1,15 +1,17 @@
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::aisles::{AisleKind, AisleNetwork};
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
+use crate::fleet_telemetry::FleetTelemetry;
 use crate::layout::{LayoutKind, SiteLayout};
 use crate::racks::RackPattern;
 
 use super::catalog_panel::CatalogOperation;
 use super::editor::SiteEditor;
+use super::supervision_monitor::SupervisionMonitor;
 use super::{ConnectionStatus, DesktopState, Source};
 
 const BACKGROUND: Color32 = Color32::from_rgb(11, 19, 38);
@@ -24,6 +26,9 @@ const LOGISTICS_BLUE: Color32 = Color32::from_rgb(112, 173, 248);
 const RACK_GREEN: Color32 = Color32::from_rgb(121, 205, 150);
 const MAIN_RED: Color32 = Color32::from_rgb(225, 105, 109);
 const AISLE_FILL: Color32 = Color32::from_rgb(43, 48, 57);
+const PICKER_YELLOW: Color32 = Color32::from_rgb(255, 221, 88);
+const FORKLIFT_VIOLET: Color32 = Color32::from_rgb(190, 149, 255);
+const ALERT_RED: Color32 = Color32::from_rgb(255, 100, 104);
 
 pub fn configure(context: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -48,6 +53,7 @@ pub struct LayoutView<'a> {
     pub preview: Option<&'a RackPattern>,
     pub configuration_busy: bool,
     pub aisles: Option<&'a AisleNetwork>,
+    pub supervisor: &'a SupervisionMonitor,
 }
 
 pub enum PlanAction {
@@ -56,6 +62,7 @@ pub enum PlanAction {
     ConfigureAisles,
     ValidateSite(String),
     OpenCatalog(CatalogOperation),
+    ToggleSupervision,
 }
 
 pub fn show(
@@ -84,7 +91,7 @@ pub fn show(
                 && !layout.editing
                 && !layout.loading
                 && !layout.configuration_busy;
-            if let Some(operation) = inspector(ui, state, available) {
+            if let Some(operation) = inspector(ui, state, available, layout.supervisor) {
                 site_to_open = Some(PlanAction::OpenCatalog(operation));
             }
         });
@@ -210,6 +217,18 @@ fn site_list(
     {
         return Some(PlanAction::ValidateSite(site.id.clone()));
     }
+    let monitoring = layout.supervisor.enabled();
+    let button = if monitoring {
+        "Arrêter la supervision"
+    } else {
+        "Superviser la simulation"
+    };
+    if ui
+        .add_enabled(available || monitoring, egui::Button::new(button))
+        .clicked()
+    {
+        return Some(PlanAction::ToggleSupervision);
+    }
     None
 }
 
@@ -217,6 +236,7 @@ fn inspector(
     ui: &mut Ui,
     state: &mut DesktopState,
     catalog_available: bool,
+    supervisor: &SupervisionMonitor,
 ) -> Option<CatalogOperation> {
     ui.heading("Flotte");
     ui.add_space(10.0);
@@ -242,6 +262,17 @@ fn inspector(
         ui.label(RichText::new("Aucun véhicule sur ce site").color(MUTED));
     }
     if let Some(vehicle) = state.vehicle() {
+        let pose = supervisor
+            .report(&vehicle.site_id)
+            .and_then(|report| report.frame.as_ref())
+            .and_then(|frame| {
+                frame
+                    .snapshot
+                    .vehicles
+                    .iter()
+                    .find(|state| state.id == vehicle.id)
+            })
+            .map_or(&vehicle.pose, |state| &state.pose);
         ui.add_space(15.0);
         ui.separator();
         ui.add_space(12.0);
@@ -250,15 +281,33 @@ fn inspector(
         ui.monospace(&vehicle.id);
         ui.label(RichText::new(&vehicle.model_id).color(MUTED));
         ui.add_space(6.0);
-        ui.monospace(format!("X  {:.2} m", vehicle.pose.x_m));
-        ui.monospace(format!("Y  {:.2} m", vehicle.pose.y_m));
-        ui.monospace(format!("Angle  {:.2} rad", vehicle.pose.heading_rad));
+        ui.monospace(format!("X  {:.2} m", pose.x_m));
+        ui.monospace(format!("Y  {:.2} m", pose.y_m));
+        ui.monospace(format!("Angle  {:.2} rad", pose.heading_rad));
         if ui
             .add_enabled(catalog_available, egui::Button::new("Fiche du modèle"))
             .clicked()
         {
             return Some(CatalogOperation::Model(vehicle.model_id.clone()));
         }
+    }
+    if let Some(report) = state.site().and_then(|site| supervisor.report(&site.id))
+        && !report.alerts.is_empty()
+    {
+        ui.separator();
+        ui.colored_label(ALERT_RED, format!("▲ {} alerte(s)", report.alerts.len()));
+        egui::ScrollArea::vertical()
+            .id_salt("traffic_alerts")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                for alert in &report.alerts {
+                    ui.strong(&alert.vehicle_id);
+                    ui.label(&alert.message);
+                    if let Some(other) = &alert.other_id {
+                        ui.monospace(other);
+                    }
+                }
+            });
     }
     ui.add_space(10.0);
     ui.add_enabled(
@@ -286,6 +335,17 @@ fn supervision(
         return;
     };
 
+    let report = layout.supervisor.report(&site.id);
+    let live = report.and_then(|report| report.frame.as_ref());
+    let vehicles: Vec<_> = match live {
+        Some(frame) => frame
+            .snapshot
+            .vehicles
+            .iter()
+            .filter(|vehicle| vehicle.site_id == site.id)
+            .collect(),
+        None => state.vehicles().collect(),
+    };
     ui.label(RichText::new(&site.name).size(24.0).strong());
     ui.horizontal(|ui| {
         ui.monospace(format!(
@@ -293,12 +353,12 @@ fn supervision(
             site.dimensions.length_m, site.dimensions.width_m, site.dimensions.height_m,
         ));
         ui.separator();
-        ui.label(format!("{} véhicule(s)", state.vehicles().count()));
+        ui.label(format!("{} véhicule(s)", vehicles.len()));
     });
     ui.add_space(7.0);
     ui.horizontal_wrapped(|ui| {
-        ui.colored_label(CYAN, "Catégorie 1B");
-        ui.colored_label(AMBER, "Catégorie 5");
+        ui.colored_label(PICKER_YELLOW, "Catégorie 1B");
+        ui.colored_label(FORKLIFT_VIOLET, "Catégorie 5");
         let rack_count: usize = layout
             .racks
             .iter()
@@ -323,12 +383,37 @@ fn supervision(
             ui.label(RichText::new("Dernier état reçu").color(MUTED));
         }
     });
+    if layout.supervisor.enabled() {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(error) = &layout.supervisor.error {
+                ui.colored_label(AMBER, error);
+            } else if let Some(frame) = live {
+                ui.label(format!(
+                    "Pas {} · {:.3} s",
+                    frame.tick,
+                    frame.elapsed_ms as f64 / 1000.0
+                ));
+                if report.is_some_and(|telemetry| telemetry.traffic_enabled) {
+                    ui.colored_label(AMBER, "Réservation");
+                    ui.label("┄ Trajet");
+                    ui.label("○ Enveloppe");
+                    ui.colored_label(ALERT_RED, "▲ Alerte");
+                } else {
+                    ui.label("Session cinématique");
+                }
+            } else if report.is_some() {
+                ui.label("Aucune simulation ouverte pour ce site.");
+            } else {
+                ui.label("Chargement de la supervision…");
+            }
+        });
+    }
     ui.add_space(9.0);
 
     let selected = show_map(
         ui,
         site,
-        state.vehicles(),
+        vehicles.into_iter(),
         state.vehicle_id.as_deref(),
         layout,
     );
@@ -517,6 +602,10 @@ fn show_map<'a>(
         }
     }
 
+    let report = layout.supervisor.report(&site.id);
+    if let Some(report) = report {
+        paint_traffic(&plan_painter, report, &metric_rect, &project);
+    }
     let mut clicked = None;
     for vehicle in vehicles {
         let position = project(vehicle.pose.x_m, vehicle.pose.y_m);
@@ -524,6 +613,35 @@ fn show_map<'a>(
             continue;
         }
         let color = vehicle_color(vehicle.category);
+        if let Some(report) = report {
+            if let Some(radius) = report.radii_m.get(&vehicle.id) {
+                let edge = project(vehicle.pose.x_m + radius, vehicle.pose.y_m);
+                let pixels = (edge.x - position.x).abs();
+                if pixels.is_finite() {
+                    plan_painter.circle_stroke(
+                        position,
+                        pixels,
+                        Stroke::new(1.0, color.gamma_multiply(0.55)),
+                    );
+                }
+            }
+            if report
+                .alerts
+                .iter()
+                .any(|alert| alert.vehicle_id == vehicle.id)
+            {
+                let center = position + Vec2::new(13.0, -13.0);
+                plan_painter.add(Shape::convex_polygon(
+                    vec![
+                        center + Vec2::new(0.0, -6.0),
+                        center + Vec2::new(6.0, 5.0),
+                        center + Vec2::new(-6.0, 5.0),
+                    ],
+                    ALERT_RED,
+                    Stroke::NONE,
+                ));
+            }
+        }
         let hit_area = Rect::from_center_size(position, Vec2::splat(24.0));
         if ui
             .interact(hit_area, ui.scope_id().with(&vehicle.id), Sense::click())
@@ -550,9 +668,50 @@ fn show_map<'a>(
     clicked
 }
 
+fn paint_traffic(
+    painter: &egui::Painter,
+    report: &FleetTelemetry,
+    metric_rect: &impl Fn(f64, f64, f64, f64) -> Rect,
+    project: &impl Fn(f64, f64) -> Pos2,
+) {
+    for reservation in &report.reservations {
+        let bounds = &reservation.bounds;
+        let rect = metric_rect(
+            bounds.min_x_m,
+            bounds.min_y_m,
+            bounds.max_x_m,
+            bounds.max_y_m,
+        );
+        if rect.is_finite() && rect.is_positive() {
+            painter.rect_filled(rect, 0.0, AMBER.gamma_multiply(0.28));
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, AMBER), StrokeKind::Inside);
+        }
+    }
+    for route in &report.paths {
+        let points: Vec<_> = route
+            .points
+            .iter()
+            .map(|point| project(point[0], point[1]))
+            .collect();
+        if points.len() >= 2 && points.iter().all(|point| point.is_finite()) {
+            let color = if route.accepted {
+                LOGISTICS_BLUE
+            } else {
+                ALERT_RED
+            };
+            painter.extend(Shape::dashed_line(
+                &points,
+                Stroke::new(2.0, color),
+                5.0,
+                3.0,
+            ));
+        }
+    }
+}
+
 fn vehicle_color(category: VehicleCategory) -> Color32 {
     match category {
-        VehicleCategory::Category1B => CYAN,
-        VehicleCategory::Category5 => AMBER,
+        VehicleCategory::Category1B => PICKER_YELLOW,
+        VehicleCategory::Category5 => FORKLIFT_VIOLET,
     }
 }

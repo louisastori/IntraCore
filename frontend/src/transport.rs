@@ -11,6 +11,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::aisles::{AisleNetwork, AislePlan};
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
+use crate::fleet_telemetry::FleetTelemetry;
 use crate::layout::SiteLayout;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
 use crate::validation::ValidationReport;
@@ -82,6 +83,11 @@ impl WarehouseClient {
     pub async fn validate_site(&self, site_id: &str) -> Result<ValidationReport, String> {
         let url = self.sites_url(&[site_id, "validation"])?;
         send_json(self.http.get(url), "Le rapport géométrique est invalide.").await
+    }
+
+    pub async fn fetch_supervision(&self, site_id: &str) -> Result<FleetTelemetry, String> {
+        let url = self.sites_url(&[site_id, "simulation", "supervision"])?;
+        send_json(self.http.get(url), "La télémétrie de flotte est invalide.").await
     }
 
     pub async fn vehicle_models(&self) -> Result<VehicleCatalog, String> {

@@ -152,6 +152,8 @@ Le module `forklift_priority` examine les demandes 5 avant les 1B. Il écarte le
 
 Le module `deadlock_management` repère les attentes circulaires et libère seulement des engagements futurs, en choisissant d’abord un 1B quand il peut céder. Une reprise demande une nouvelle proposition vérifiée.
 
+Utiliser **Superviser la simulation** dans **Sites** pour suivre une session locale ouverte par l’API du site. Le bureau affiche les 1B en jaune, les 5 en violet et les réservations en orange. Les trajets en pointillés, les cercles d’emprise et les alertes suivent le dernier pas reçu. La session contrôlée conserve l’état des emprises fixes au moment de son ouverture.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

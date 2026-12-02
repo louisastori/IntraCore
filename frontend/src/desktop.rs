@@ -6,6 +6,7 @@ mod launcher;
 mod layout_editor;
 mod network;
 mod rack_editor;
+mod supervision_monitor;
 mod validation_report;
 mod view;
 
@@ -21,6 +22,7 @@ use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
 use network::{BackendCommand, BackendEvent, BackendMonitor};
 use rack_editor::{RackOperation, RackRequest, RackWorkspace};
+use supervision_monitor::SupervisionMonitor;
 use validation_report::ValidationWorkspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +160,7 @@ struct Workspace {
     aisles: AisleWorkspace,
     validation: ValidationWorkspace,
     catalog: CatalogWorkspace,
+    supervision: SupervisionMonitor,
 }
 
 impl Workspace {
@@ -217,6 +220,7 @@ impl Workspace {
     fn synchronize_site(&mut self) {
         let id = self.state.site().map(|site| site.id.clone());
         self.validation.select_site(id.as_deref());
+        self.supervision.select_site(id.as_deref());
         if self.racks.select_site(id.as_deref()) {
             self.aisles.select_site(id.as_deref());
             self.layout_sequence += 1;
@@ -318,6 +322,9 @@ impl eframe::App for Workspace {
                 BackendEvent::Catalog { sequence, result } => {
                     self.catalog.receive(sequence, result)
                 }
+                BackendEvent::Supervision { sequence, result } => {
+                    self.supervision.receive(sequence, result)
+                }
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
@@ -377,6 +384,7 @@ impl eframe::App for Workspace {
                     || self.validation.is_open()
                     || self.catalog.is_open(),
                 aisles: self.aisles.rendered(),
+                supervisor: &self.supervision,
             },
         );
         self.synchronize_site();
@@ -417,7 +425,26 @@ impl eframe::App for Workspace {
                         .receive(sequence, Err("Le backend est indisponible.".into()));
                 }
             }
+            Some(view::PlanAction::ToggleSupervision) => self.supervision.toggle(),
             None => {}
+        }
+        if self.supervision.enabled() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+            if matches!(self.connection, ConnectionStatus::Available)
+                && let Some(request) = self.supervision.poll()
+            {
+                let sequence = request.sequence;
+                if self
+                    .monitor
+                    .commands
+                    .send(BackendCommand::LoadSupervision(request))
+                    .is_err()
+                {
+                    self.supervision
+                        .receive(sequence, Err("Le backend est indisponible.".into()));
+                }
+            }
         }
         self.validation.show(ui.ctx());
         self.catalog.show(ui.ctx());
@@ -467,6 +494,7 @@ pub fn launch() -> eframe::Result {
                 aisles: AisleWorkspace::default(),
                 validation: ValidationWorkspace::default(),
                 catalog: CatalogWorkspace::default(),
+                supervision: SupervisionMonitor::default(),
             }))
         }),
     );

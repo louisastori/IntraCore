@@ -93,3 +93,7 @@ Pour ajouter des profils, créer un fichier facultatif `vehicle-models-v1.json` 
 Les routes de session partent de `/api/v1/sites/{site_id}/simulation`. `POST` reçoit le pas entier `step_ms` et les `profiles` cinématiques par identifiant de véhicule. La réponse contient `session_id`, `step_ms` et `frame` avec `tick`, `elapsed_ms` et l’instantané v1 de ce site. `GET` relit cette réponse. `DELETE` ferme la session sur présentation du `session_id` dans la requête.
 
 `POST /step` reçoit `session_id`, `expected_tick` et les commandes par identifiant dans `commands`. Une commande fournit `speed_m_s`, `steering_rad` et `load` (`laden` ou `unladen`). Un numéro périmé renvoie HTTP `409`. Une commande invalide renvoie HTTP `422` avant tout déplacement. Les états de la session restent en mémoire, indépendamment des fichiers des sites.
+
+L’ouverture peut fournir `traffic_enabled: true` avec un profil par véhicule du site. Le moteur vérifie l’emprise des mouvements avant de publier le pas et expose les motifs d’attente. Les emprises fixes sont chargées lors de l’ouverture. Une demande bloquée conserve la pose précédente et fait avancer le temps simulé.
+
+`GET /supervision` sous la route de session renvoie `schema_version`, `site_id`, la session éventuelle, `traffic_enabled`, `frame`, `reservations`, `paths`, `alerts` et `radii_m`. Les réservations représentent les emprises de la dernière décision. Une réponse avec `frame: null` indique l’absence de session.

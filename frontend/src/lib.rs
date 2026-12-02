@@ -1,6 +1,7 @@
 pub mod aisles;
 pub mod desktop;
 pub mod domain;
+pub mod fleet_telemetry;
 pub mod layout;
 pub mod racks;
 pub mod transport;

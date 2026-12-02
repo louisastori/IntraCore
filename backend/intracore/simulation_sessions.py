@@ -1,13 +1,17 @@
 """Sessions locales de simulation propres à chaque instance du backend."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
-from intracore.domain import Identifier, WarehouseSnapshot
+from intracore.aisles import Bounds
+from intracore.domain import Identifier, SiteDefinition, WarehouseSnapshot
+from intracore.fleet_supervision import TrafficController, TrafficTelemetry
 from intracore.simulation_clock import (
     SimulationClock,
     SimulationEngine,
@@ -25,6 +29,7 @@ class StartSimulation(BaseModel):
 
     step_ms: StepMilliseconds
     profiles: dict[Identifier, VehicleKinematics]
+    traffic_enabled: StrictBool = False
 
 
 class SimulationStep(BaseModel):
@@ -41,11 +46,21 @@ class SimulationStatus(BaseModel):
     frame: SimulationFrame
 
 
+class FleetSupervision(TrafficTelemetry):
+    schema_version: Literal["1"] = "1"
+    site_id: Identifier
+    session_id: Identifier | None = None
+    frame: SimulationFrame | None = None
+    traffic_enabled: bool = False
+
+
 @dataclass(slots=True)
 class _Session:
     id: str
     engine: SimulationEngine
     frame: SimulationFrame
+    traffic: TrafficController | None
+    telemetry: TrafficTelemetry
 
     def status(self) -> SimulationStatus:
         return SimulationStatus(
@@ -53,7 +68,9 @@ class _Session:
         )
 
 
-def simulation_router(store: SnapshotStore) -> APIRouter:
+def simulation_router(
+    store: SnapshotStore, obstacles: Callable[[SiteDefinition], Mapping[str, Bounds]]
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sites/{site_id}/simulation")
     sessions: dict[str, _Session] = {}
 
@@ -68,6 +85,24 @@ def simulation_router(store: SnapshotStore) -> APIRouter:
     @router.get("")
     async def current(site_id: str) -> SimulationStatus:
         return require_session(site_id).status()
+
+    @router.get("/supervision")
+    async def supervision(site_id: str) -> FleetSupervision:
+        site = require_site(store, site_id)
+        session = sessions.get(site.id)
+        if session is None:
+            return FleetSupervision(site_id=site.id)
+        telemetry = session.telemetry
+        return FleetSupervision(
+            site_id=site.id,
+            session_id=session.id,
+            frame=session.frame,
+            traffic_enabled=session.traffic is not None,
+            reservations=telemetry.reservations,
+            paths=telemetry.paths,
+            alerts=telemetry.alerts,
+            radii_m=telemetry.radii_m,
+        )
 
     @router.post("", status_code=HTTPStatus.CREATED)
     async def start(site_id: str, request: StartSimulation) -> SimulationStatus:
@@ -89,9 +124,19 @@ def simulation_router(store: SnapshotStore) -> APIRouter:
         )
         try:
             frame = engine.initial(snapshot)
+            traffic = None
+            if request.traffic_enabled:
+                if request.profiles.keys() != {vehicle.id for vehicle in vehicles}:
+                    raise ValueError(
+                        "Le contrôle de trafic requiert un profil pour chaque chariot du site."
+                    )
+                traffic = TrafficController(site, obstacles(site), request.profiles)
         except ValueError as error:
             raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from error
-        session = _Session(uuid4().hex, engine, frame)
+        telemetry = TrafficTelemetry(
+            radii_m=traffic.radii_m if traffic is not None else {}
+        )
+        session = _Session(uuid4().hex, engine, frame, traffic, telemetry)
         sessions[site.id] = session
         return session.status()
 
@@ -106,7 +151,12 @@ def simulation_router(store: SnapshotStore) -> APIRouter:
                 HTTPStatus.CONFLICT, "La session ou le numéro de pas a changé."
             )
         try:
-            updated = session.engine.advance(session.frame, request.commands)
+            if session.traffic is None:
+                updated = session.engine.advance(session.frame, request.commands)
+            else:
+                updated, session.telemetry = session.traffic.advance(
+                    session.engine, session.frame, request.commands
+                )
         except ValueError as error:
             raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from error
         session.frame = updated
