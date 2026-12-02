@@ -39,6 +39,15 @@ lecture peuvent changer après le transfert d’une réserve commune.
 Chaque ligne contient un `sku` unique dans la commande et une `quantity`
 entière positive. `GET /orders/{order_id}` sous le site retourne la commande.
 
+## Bras robotisé simulé
+
+`POST /api/v1/robotic-arm/reference` reçoit le montage XYZ en mètres,
+les longueurs et rayons des deux segments, `payload_kg` et les limites
+`yaw_limit`, `shoulder_limit`, `elbow_limit` dans l’intervalle [-π, π] rad.
+Il renvoie les deux capsules définies par leurs coordonnées aux angles nuls.
+X avance avec le chariot, Y pointe à gauche et Z monte. Les dimensions sont
+fournies par l’appelant et décrivent un modèle de simulation.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

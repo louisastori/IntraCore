@@ -21,6 +21,7 @@ from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.rack_storage import protect_stock, stock_router
 from intracore.racks import RackPattern
 from intracore.replenishment import replenishment_router
+from intracore.robotic_arm import arm_reference_router
 from intracore.simulation_sessions import simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
@@ -129,6 +130,7 @@ def create_app(
     application = FastAPI(title="IntraCore", lifespan=lifespan)
     application.get("/health")(health)
     application.include_router(snapshot_router(state))
+    application.include_router(arm_reference_router())
     if repository is not None:
         products = ProductFiles(repository.path.with_name("products-v1.json"))
         application.include_router(product_router(products))
