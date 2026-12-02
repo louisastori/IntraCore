@@ -17,6 +17,7 @@ from intracore.collision_detection import fixed_obstacles
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.mobile_arm_coordination import mobile_arm_router
+from intracore.order_route_optimization import order_plan_router
 from intracore.pallet_inventory import PalletFiles, pallet_router
 from intracore.pallet_packing import packing_router
 from intracore.pallet_stability import stability_router
@@ -111,6 +112,7 @@ def configure_sites(
     application.include_router(
         mobile_arm_router(picking, sessions, site_patterns, site_aisles)
     )
+    application.include_router(order_plan_router(picking, site_patterns, site_aisles))
 
     @application.get("/api/v1/sites/{site_id}/validation")
     async def validation(site_id: str) -> ValidationReport:

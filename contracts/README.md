@@ -84,6 +84,14 @@ même corps que le placement simple et écarte les supports sans capacité
 connue ou surchargés. Le modèle statique utilise des boîtes rigides et des
 efforts verticaux répartis par surface de contact.
 
+## Plan de tournée et chargement
+
+`POST /api/v1/sites/{site_id}/orders/{order_id}/plan` prend les points `start`
+et `finish` facultatif, `serpentine` avec `order` et `first_forward`, et le
+gabarit `pallet`. Les points sont projetés sur les voies, et le plan liste
+les arrêts et unités dans l’ordre, la trajectoire, les références manquantes
+au N0 ou inaccessibles et le placement stable. Les quantités restent intactes.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

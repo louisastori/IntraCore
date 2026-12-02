@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from intracore.aisles import Aisle, AisleNetwork, Bounds
+from intracore.aisles import Aisle, AisleNetwork, Bounds, Lane
 from intracore.domain import Identifier, SiteDefinition, VehiclePose
 from intracore.layout import BOUNDARY_TOLERANCE_M
 from intracore.pallet_inventory import Pallet, PickReceipt, RackLocation
@@ -34,7 +34,7 @@ class CoordinatedPick(BaseModel):
     destination: Point3
 
 
-def _adjacent_lane(aisle: Aisle, bay: RackBay) -> Bounds | None:
+def adjacent_lane(aisle: Aisle, bay: RackBay) -> Lane | None:
     if aisle.definition.kind != "internal":
         return None
     corridor = aisle.bounds
@@ -43,10 +43,10 @@ def _adjacent_lane(aisle: Aisle, bay: RackBay) -> Bounds | None:
     if aisle.definition.horizontal():
         if not corridor.min_x_m <= x <= corridor.max_x_m:
             return None
-        return aisle.lanes[int(y > corridor.max_y_m)].bounds
+        return aisle.lanes[int(y > corridor.max_y_m)]
     if not corridor.min_y_m <= y <= corridor.max_y_m:
         return None
-    return aisle.lanes[int(x > corridor.max_x_m)].bounds
+    return aisle.lanes[int(x > corridor.max_x_m)]
 
 
 def pick_source(
@@ -58,8 +58,8 @@ def pick_source(
 ) -> Point3:
     position = Bounds.rectangle(pose.x_m, pose.y_m, 0, 0)
     if not any(
-        lane is not None and lane.contains(position)
-        for lane in (_adjacent_lane(aisle, bay) for aisle in network.aisles)
+        lane is not None and lane.bounds.contains(position)
+        for lane in (adjacent_lane(aisle, bay) for aisle in network.aisles)
     ):
         raise HTTPException(
             HTTPStatus.CONFLICT, "Le 1B doit occuper la voie côté rack."

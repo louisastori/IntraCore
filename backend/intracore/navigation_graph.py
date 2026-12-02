@@ -1,7 +1,7 @@
 """Graphe métrique des voies centrales et des jonctions de simulation."""
 
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from typing import Literal
@@ -166,7 +166,9 @@ def _add_pair(
     )
 
 
-def build_navigation_graph(network: AisleNetwork) -> NavigationGraph:
+def build_navigation_graph(
+    network: AisleNetwork, waypoints: Mapping[str, Collection[float]] | None = None
+) -> NavigationGraph:
     aisles = {aisle.definition.id: aisle for aisle in network.aisles}
     axes = {
         aisle_id: tuple(_Axis.from_lane(aisle, lane) for lane in aisle.lanes)
@@ -175,6 +177,13 @@ def build_navigation_graph(network: AisleNetwork) -> NavigationGraph:
     positions = {
         axis.id: {axis.start, axis.end} for pair in axes.values() for axis in pair
     }
+    if waypoints is not None:
+        for pair in axes.values():
+            for axis in pair:
+                positions[axis.id].update(
+                    axis.clamp(float(position))
+                    for position in waypoints.get(axis.id, ())
+                )
     edges: list[NavEdge] = []
 
     def link(
