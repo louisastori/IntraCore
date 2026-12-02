@@ -20,6 +20,7 @@ from intracore.product_catalog import ProductFiles, product_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
 from intracore.rack_storage import protect_stock, stock_router
 from intracore.racks import RackPattern
+from intracore.replenishment import replenishment_router
 from intracore.simulation_sessions import simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
@@ -84,6 +85,7 @@ def configure_sites(
     application.include_router(aisle_router(state, aisles, calculate))
     application.include_router(pallet_router(state, pallets, products))
     application.include_router(stock_router(state, pallets, products, site_patterns))
+    application.include_router(replenishment_router(state, pallets, site_patterns))
 
     def obstacle_map(site: SiteDefinition) -> dict[str, Bounds]:
         plan = layouts.read(site)

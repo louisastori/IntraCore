@@ -25,6 +25,13 @@ accepte `vehicle_id` et `location` avec `bay_id` et `level_id` ou `null` pour
 ramener la palette en réception. Le chariot 5 et la compatibilité de l’emplacement
 sont vérifiés. Les mesures de ce contrôle sont des enveloppes géométriques de simulation.
 
+`GET /api/v1/sites/{site_id}/replenishment` expose les N0 vides et affectés
+en état `ready` ou `shortage`. La réponse indique le SKU et propose une
+palette compatible en réserve si elle existe. `POST /replenishment/{bay_id}`
+sous le même site accepte `{"vehicle_id":"chariot-5-demo"}` et recalcule la
+disponibilité avant de transférer la palette complète. Les propositions de
+lecture peuvent changer après le transfert d’une réserve commune.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.
