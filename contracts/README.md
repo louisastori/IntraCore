@@ -1,5 +1,13 @@
 # Contrats de données IntraCore
 
+## Catalogue des articles v1
+
+`GET /api/v1/products` liste les références. Les routes
+`GET` et `PUT /api/v1/products/{sku}` utilisent un SKU sensible à la casse.
+Un article définit `sku`, `name`, `length_m`, `width_m`, `height_m`, `mass_kg`,
+`orientation` (`upright` ou `any`) et, si elle est connue, `max_top_load_kg`.
+Le fichier versionné `products-v1.json` est enregistré à côté de la configuration locale des sites.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

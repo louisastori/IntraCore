@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**23/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-fleet-supervision/tasks.md)
+**24/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-product-catalog/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -37,9 +37,9 @@
 - [x] Gestion des blocages — `implement-deadlock-management`
 - [x] Supervision graphique de la flotte — `implement-fleet-supervision`
 
-## Phase 05 — Stockage et commandes (0/5)
+## Phase 05 — Stockage et commandes (1/5)
 
-- [ ] Catalogue des articles — `implement-product-catalog`
+- [x] Catalogue des articles — `implement-product-catalog`
 - [ ] Gestion des palettes monoproduit — `implement-pallet-inventory`
 - [ ] Stockage et déstockage — `implement-rack-storage`
 - [ ] Réapprovisionnement du niveau N0 — `implement-replenishment`
