@@ -61,6 +61,13 @@ et décompte une unité du N0. Répéter une requête identique avec le même
 `pick_id` retourne son reçu. Une palette épuisée reste identifiable dans
 l’inventaire et libère son emplacement de prélèvement.
 
+`POST /api/v1/sites/{site_id}/orders/{order_id}/coordinated-picks` calcule
+`source` d’après la pose du chariot et le centre du dessus de la palette.
+Le corps remplace `source` par `session_id`, `expected_tick` et un `side`
+`left` ou `right`. Le 1B doit être à l’arrêt sur la voie interne côté rack.
+Après un mouvement, envoyer un pas d’immobilité avant de prélever. Le reçu
+reste consultable dans `GET /picks` de la commande.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

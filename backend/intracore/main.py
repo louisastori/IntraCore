@@ -16,6 +16,7 @@ from intracore.arm_kinematics import arm_kinematics_router
 from intracore.collision_detection import fixed_obstacles
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
+from intracore.mobile_arm_coordination import mobile_arm_router
 from intracore.pallet_inventory import PalletFiles, pallet_router
 from intracore.product_catalog import ProductFiles, product_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
@@ -24,7 +25,7 @@ from intracore.racks import RackPattern
 from intracore.replenishment import replenishment_router
 from intracore.robotic_arm import arm_reference_router
 from intracore.robotic_picking import Picking, picking_router
-from intracore.simulation_sessions import simulation_router
+from intracore.simulation_sessions import SimulationSessions, simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
 from intracore.store_orders import OrderFiles, store_order_router
@@ -92,15 +93,22 @@ def configure_sites(
     application.include_router(stock_router(state, pallets, products, site_patterns))
     application.include_router(replenishment_router(state, pallets, site_patterns))
     application.include_router(store_order_router(state, orders, products))
-    application.include_router(
-        picking_router(Picking(state, pallets, products, orders))
-    )
+    picking = Picking(state, pallets, products, orders)
+    application.include_router(picking_router(picking))
 
     def obstacle_map(site: SiteDefinition) -> dict[str, Bounds]:
         plan = layouts.read(site)
         return fixed_obstacles(plan, racks.patterns(site, plan))
 
-    application.include_router(simulation_router(state, obstacle_map))
+    sessions = SimulationSessions()
+    application.include_router(simulation_router(state, obstacle_map, sessions))
+
+    def site_aisles(site: SiteDefinition) -> AisleNetwork:
+        return calculate(site, aisles.read(site))
+
+    application.include_router(
+        mobile_arm_router(picking, sessions, site_patterns, site_aisles)
+    )
 
     @application.get("/api/v1/sites/{site_id}/validation")
     async def validation(site_id: str) -> ValidationReport:

@@ -1,7 +1,7 @@
 """Sessions locales de simulation propres à chaque instance du backend."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import Literal
 from uuid import uuid4
@@ -10,7 +10,13 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from intracore.aisles import Bounds
-from intracore.domain import Identifier, SiteDefinition, WarehouseSnapshot
+from intracore.domain import (
+    Identifier,
+    SiteDefinition,
+    VehicleCategory,
+    VehiclePose,
+    WarehouseSnapshot,
+)
 from intracore.fleet_supervision import TrafficController, TrafficTelemetry
 from intracore.simulation_clock import (
     SimulationClock,
@@ -61,6 +67,7 @@ class _Session:
     frame: SimulationFrame
     traffic: TrafficController | None
     telemetry: TrafficTelemetry
+    moving: set[str] = field(default_factory=set)
 
     def status(self) -> SimulationStatus:
         return SimulationStatus(
@@ -68,28 +75,63 @@ class _Session:
         )
 
 
-def simulation_router(
-    store: SnapshotStore, obstacles: Callable[[SiteDefinition], Mapping[str, Bounds]]
-) -> APIRouter:
-    router = APIRouter(prefix="/api/v1/sites/{site_id}/simulation")
-    sessions: dict[str, _Session] = {}
+class SimulationSessions:
+    def __init__(self) -> None:
+        self.active: dict[str, _Session] = {}
 
-    def require_session(site_id: str) -> _Session:
-        session = sessions.get(site_id)
+    def require(self, site_id: str) -> _Session:
+        session = self.active.get(site_id)
         if session is None:
             raise HTTPException(
                 HTTPStatus.NOT_FOUND, "Aucune simulation ouverte pour ce site."
             )
         return session
 
+    def parked_pose(
+        self, site_id: str, vehicle_id: str, session_id: str, tick: int
+    ) -> VehiclePose:
+        session = self.active.get(site_id)
+        if (
+            session is None
+            or session.id != session_id
+            or session.frame.tick != tick
+            or session.traffic is None
+            or vehicle_id in session.moving
+        ):
+            raise HTTPException(
+                HTTPStatus.CONFLICT, "Session contrôlée ou pose à l’arrêt indisponible."
+            )
+        vehicle = next(
+            (
+                entry
+                for entry in session.frame.snapshot.vehicles
+                if entry.id == vehicle_id
+                and entry.category == VehicleCategory.CATEGORY_1B
+            ),
+            None,
+        )
+        if vehicle is None:
+            raise HTTPException(
+                HTTPStatus.CONFLICT, "Un chariot 1B de ce site est requis."
+            )
+        return vehicle.pose
+
+
+def simulation_router(
+    store: SnapshotStore,
+    obstacles: Callable[[SiteDefinition], Mapping[str, Bounds]],
+    sessions: SimulationSessions,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/sites/{site_id}/simulation")
+
     @router.get("")
     async def current(site_id: str) -> SimulationStatus:
-        return require_session(site_id).status()
+        return sessions.require(site_id).status()
 
     @router.get("/supervision")
     async def supervision(site_id: str) -> FleetSupervision:
         site = require_site(store, site_id)
-        session = sessions.get(site.id)
+        session = sessions.active.get(site.id)
         if session is None:
             return FleetSupervision(site_id=site.id)
         telemetry = session.telemetry
@@ -107,7 +149,7 @@ def simulation_router(
     @router.post("", status_code=HTTPStatus.CREATED)
     async def start(site_id: str, request: StartSimulation) -> SimulationStatus:
         site = require_site(store, site_id)
-        if site.id in sessions:
+        if site.id in sessions.active:
             raise HTTPException(
                 HTTPStatus.CONFLICT, "Une simulation est déjà ouverte pour ce site."
             )
@@ -137,12 +179,12 @@ def simulation_router(
             radii_m=traffic.radii_m if traffic is not None else {}
         )
         session = _Session(uuid4().hex, engine, frame, traffic, telemetry)
-        sessions[site.id] = session
+        sessions.active[site.id] = session
         return session.status()
 
     @router.post("/step")
     async def step(site_id: str, request: SimulationStep) -> SimulationStatus:
-        session = require_session(site_id)
+        session = sessions.require(site_id)
         if (
             request.session_id != session.id
             or request.expected_tick != session.frame.tick
@@ -159,15 +201,22 @@ def simulation_router(
                 )
         except ValueError as error:
             raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from error
+        session.moving = {
+            current.id
+            for old, current in zip(
+                session.frame.snapshot.vehicles, updated.snapshot.vehicles, strict=True
+            )
+            if old.pose != current.pose
+        }
         session.frame = updated
         return session.status()
 
     @router.delete("", status_code=HTTPStatus.NO_CONTENT)
     async def close(site_id: str, session_id: str) -> Response:
-        session = require_session(site_id)
+        session = sessions.require(site_id)
         if session.id != session_id:
             raise HTTPException(HTTPStatus.CONFLICT, "La session a changé.")
-        del sessions[site_id]
+        del sessions.active[site_id]
         return Response(status_code=HTTPStatus.NO_CONTENT)
 
     return router
