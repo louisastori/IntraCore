@@ -136,6 +136,8 @@ Le moteur Python `vehicle_kinematics` calcule le déplacement et l’emprise rec
 
 Le module Python `navigation_graph` construit un graphe métrique à partir des allées. Il relie les voies aux jonctions compatibles et recherche un chemin de moindre distance avec un filtre d’arcs facultatif. Les chemins décrivent des liaisons géométriques avant application des règles de circulation et de gabarit.
 
+Le module `serpentine_navigation` affecte aux allées internes des sens alternés pour les 1B. Il reçoit un ordre de visite et un premier sens, puis vérifie que les axes principaux relient les passages successifs. Le résultat sert à préparer le parcours de simulation.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

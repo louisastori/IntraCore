@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**13/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-navigation-graph/tasks.md)
+**14/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-serpentine-navigation/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -18,12 +18,12 @@
 - [x] Génération des allées et intersections — `implement-aisle-generation`
 - [x] Validation géométrique des sites — `implement-site-validation`
 
-## Phase 03 — Navigation et simulation (3/8)
+## Phase 03 — Navigation et simulation (4/8)
 
 - [x] Catalogue des chariots Jungheinrich — `implement-vehicle-catalog`
 - [x] Cinématique des véhicules — `implement-vehicle-kinematics`
 - [x] Graphe de navigation — `implement-navigation-graph`
-- [ ] Navigation en serpent des 1B — `implement-serpentine-navigation`
+- [x] Navigation en serpent des 1B — `implement-serpentine-navigation`
 - [ ] Navigation bidirectionnelle des 5 — `implement-bidirectional-navigation`
 - [ ] Changement de voie et positionnement latéral — `implement-lane-changing`
 - [ ] Calcul des enveloppes de manœuvre — `implement-swept-envelope`
