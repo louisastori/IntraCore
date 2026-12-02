@@ -1,7 +1,7 @@
 """Graphe métrique des voies centrales et des jonctions de simulation."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from typing import Literal
@@ -39,8 +39,18 @@ class NavigationGraph:
     def shortest_route(
         self, start: str, goal: str, allow: Callable[[NavEdge], bool] | None = None
     ) -> tuple[NavEdge, ...] | None:
+        found = self.shortest_route_to(start, {goal}, allow)
+        return found[1] if found is not None else None
+
+    def shortest_route_to(
+        self,
+        start: str,
+        goals: Collection[str],
+        allow: Callable[[NavEdge], bool] | None = None,
+    ) -> tuple[str, tuple[NavEdge, ...]] | None:
         outgoing: dict[str, list[NavEdge]] = {node.id: [] for node in self.nodes}
-        if start not in outgoing or goal not in outgoing:
+        destinations = outgoing.keys() & goals
+        if start not in outgoing or not destinations:
             return None
         for edge in self.edges:
             if allow is None or allow(edge):
@@ -52,13 +62,14 @@ class NavigationGraph:
             distance, node_id = heappop(queue)
             if distance != distances[node_id]:
                 continue
-            if node_id == goal:
+            if node_id in destinations:
                 route = []
+                reached = node_id
                 while node_id != start:
                     edge = previous[node_id]
                     route.append(edge)
                     node_id = edge.source
-                return tuple(reversed(route))
+                return reached, tuple(reversed(route))
             for edge in outgoing[node_id]:
                 candidate = distance + edge.length_m
                 if candidate < distances.get(edge.target, math.inf):

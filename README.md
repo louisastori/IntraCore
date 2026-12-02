@@ -138,6 +138,8 @@ Le module Python `navigation_graph` construit un graphe métrique à partir des 
 
 Le module `serpentine_navigation` affecte aux allées internes des sens alternés pour les 1B. Il reçoit un ordre de visite et un premier sens, puis vérifie que les axes principaux relient les passages successifs. Le résultat sert à préparer le parcours de simulation.
 
+Le module `bidirectional_navigation` permet aux chariots 5 d’emprunter une voie dans les deux sens et choisit l’accès ouvert de moindre distance. Le moteur de trafic pourra exclure une allée ou des arcs pendant la simulation.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
