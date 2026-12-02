@@ -16,7 +16,6 @@ from intracore.racks import (
     RackPattern,
     RackPlacementError,
     calculate_racks,
-    validate_racks,
 )
 from intracore.site_management import require_site
 from intracore.storage import write_json_atomic
@@ -75,10 +74,6 @@ class RackPatternFiles:
             raise HTTPException(
                 HTTPStatus.INTERNAL_SERVER_ERROR, "Impossible d’enregistrer les racks."
             ) from error
-
-    def validate_plan(self, site: SiteDefinition, plan: SiteLayout) -> None:
-        with _placement_errors():
-            validate_racks(site, plan, self.read(site))
 
     def patterns(
         self, site: SiteDefinition, plan: SiteLayout
@@ -141,6 +136,10 @@ def rack_patterns_router(
         layout_with_zone(site, zone_id)
         configurations = repository.read(site)
         if configurations.pop(zone_id, None) is not None:
+            plan = layouts.read(site)
+            with _placement_errors():
+                patterns = calculate_racks(site, plan, configurations)
+            validate_change(site, plan, patterns)
             repository.save(site, configurations)
         return Response(status_code=HTTPStatus.NO_CONTENT)
 

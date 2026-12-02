@@ -27,17 +27,37 @@ class Pallet(BaseModel):
     height_m: PositiveMeters
 
 
+class RackLocation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bay_id: Identifier
+    level_id: Annotated[str, Field(pattern=r"^N(0|[1-9][0-9]*)$")]
+
+
 class PalletInventory(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: Literal["1"] = "1"
     site_id: Identifier
     pallets: tuple[Pallet, ...] = ()
+    assignments: dict[Identifier, Sku] = Field(default_factory=dict)
+    locations: dict[Identifier, RackLocation] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def unique_pallets(self) -> Self:
-        if len({pallet.id for pallet in self.pallets}) != len(self.pallets):
+        skus = {pallet.id: pallet.sku for pallet in self.pallets}
+        if len(skus) != len(self.pallets):
             raise ValueError("Identifiant de palette dupliqué.")
+        if len(set(self.locations.values())) != len(self.locations):
+            raise ValueError("Plusieurs palettes occupent le même emplacement.")
+        for pallet_id, location in self.locations.items():
+            if (
+                skus.get(pallet_id) != self.assignments.get(location.bay_id)
+                or pallet_id not in skus
+            ):
+                raise ValueError(
+                    "L’emplacement ne correspond pas à la palette et son SKU."
+                )
         return self
 
 
@@ -86,9 +106,7 @@ def pallet_router(
             if products.product(pallet.sku) is None:
                 raise HTTPException(HTTPStatus.CONFLICT, "Référence article inconnue.")
             files.save(
-                PalletInventory(
-                    site_id=current.site_id, pallets=(*current.pallets, pallet)
-                )
+                current.model_copy(update={"pallets": (*current.pallets, pallet)})
             )
         except (OSError, ValueError) as error:
             raise HTTPException(

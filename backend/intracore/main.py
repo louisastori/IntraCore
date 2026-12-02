@@ -18,6 +18,7 @@ from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.pallet_inventory import PalletFiles, pallet_router
 from intracore.product_catalog import ProductFiles, product_router
 from intracore.rack_patterns import RackPatternFiles, rack_patterns_router
+from intracore.rack_storage import protect_stock, stock_router
 from intracore.racks import RackPattern
 from intracore.simulation_sessions import simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
@@ -35,11 +36,18 @@ async def health() -> HealthResponse:
 
 
 def configure_sites(
-    application: FastAPI, state: SnapshotStore, repository: SnapshotFile
+    application: FastAPI,
+    state: SnapshotStore,
+    repository: SnapshotFile,
+    products: ProductFiles,
 ) -> None:
     layouts = LayoutFiles(repository.path)
     racks = RackPatternFiles(repository.path)
     aisles = AisleFiles(repository.path)
+    pallets = PalletFiles(repository.path)
+
+    def site_patterns(site: SiteDefinition) -> tuple[RackPattern, ...]:
+        return racks.patterns(site, layouts.read(site))
 
     def calculate(site: SiteDefinition, network: AislePlan) -> AisleNetwork:
         if not network.aisles:
@@ -53,13 +61,10 @@ def configure_sites(
         network = aisles.read(site)
         if network.aisles:
             checked_network(site, network, plan, patterns)
+        protect_stock(site, patterns, pallets)
 
     def protect_plan_change(site: SiteDefinition, plan: SiteLayout) -> None:
-        network = aisles.read(site)
-        if network.aisles:
-            checked_network(site, network, plan, racks.patterns(site, plan))
-        else:
-            racks.validate_plan(site, plan)
+        protect_rack_change(site, plan, racks.patterns(site, plan))
 
     def protect_site_change(site: SiteDefinition) -> None:
         plan = layouts.read(site)
@@ -77,6 +82,8 @@ def configure_sites(
         rack_patterns_router(state, layouts, racks, protect_rack_change)
     )
     application.include_router(aisle_router(state, aisles, calculate))
+    application.include_router(pallet_router(state, pallets, products))
+    application.include_router(stock_router(state, pallets, products, site_patterns))
 
     def obstacle_map(site: SiteDefinition) -> dict[str, Bounds]:
         plan = layouts.read(site)
@@ -117,12 +124,9 @@ def create_app(
     application.get("/health")(health)
     application.include_router(snapshot_router(state))
     if repository is not None:
-        configure_sites(application, state, repository)
         products = ProductFiles(repository.path.with_name("products-v1.json"))
         application.include_router(product_router(products))
-        application.include_router(
-            pallet_router(state, PalletFiles(repository.path), products)
-        )
+        configure_sites(application, state, repository, products)
         application.include_router(
             catalog_router(CatalogFiles.local(repository.path, vehicle_catalog))
         )

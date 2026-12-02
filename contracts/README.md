@@ -15,6 +15,16 @@ Le fichier versionné `products-v1.json` est enregistré à côté de la configu
 `quantity` entière positive et l’enveloppe chargée `length_m`, `width_m`,
 `height_m`. Le site conserve un inventaire local séparé.
 
+## Affectation et occupation des racks
+
+`GET /api/v1/sites/{site_id}/stock` liste les emplacements N0 et de réserve avec
+leur référence affectée, l’identifiant de palette éventuel et la quantité.
+`PUT /stock/bays/{bay_id}` sous le même site accepte `{"sku":"REF-001"}` ou
+`{"sku":null}` pour libérer une travée vide. `PUT /stock/pallets/{pallet_id}`
+accepte `vehicle_id` et `location` avec `bay_id` et `level_id` ou `null` pour
+ramener la palette en réception. Le chariot 5 et la compatibilité de l’emplacement
+sont vérifiés. Les mesures de ce contrôle sont des enveloppes géométriques de simulation.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

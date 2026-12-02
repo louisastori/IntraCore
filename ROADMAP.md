@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**25/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-pallet-inventory/tasks.md)
+**26/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-rack-storage/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -37,11 +37,11 @@
 - [x] Gestion des blocages — `implement-deadlock-management`
 - [x] Supervision graphique de la flotte — `implement-fleet-supervision`
 
-## Phase 05 — Stockage et commandes (2/5)
+## Phase 05 — Stockage et commandes (3/5)
 
 - [x] Catalogue des articles — `implement-product-catalog`
 - [x] Gestion des palettes monoproduit — `implement-pallet-inventory`
-- [ ] Stockage et déstockage — `implement-rack-storage`
+- [x] Stockage et déstockage — `implement-rack-storage`
 - [ ] Réapprovisionnement du niveau N0 — `implement-replenishment`
 - [ ] Gestion des commandes magasins — `implement-store-orders`
 
