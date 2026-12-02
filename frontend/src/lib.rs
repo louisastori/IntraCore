@@ -5,6 +5,7 @@ pub mod fleet_telemetry;
 pub mod layout;
 pub mod racks;
 pub mod transport;
+pub mod twin_replay;
 pub mod validation;
 pub mod vehicle_catalog;
 

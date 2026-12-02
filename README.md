@@ -1,12 +1,20 @@
 # IntraCore
 
-IntraCore est un projet de simulation d’entrepôts multisites et d’orchestration de flotte. Le premier changement fournit un backend Python exécutable et une application de bureau native en Rust.
+IntraCore simule des entrepôts multisites, les déplacements des chariots et la préparation des commandes magasins. Il réunit un backend Python et une application de bureau native en Rust.
+
+## Lancer IntraCore
+
+Sur Windows x64, extraire `IntraCore-Windows-x64.zip` et ouvrir **IntraCore.exe** à la racine du dossier extrait. Le backend embarqué démarre avec la fenêtre. Une fois **Backend connecté** affiché, choisir **Simuler une commande** dans le panneau **Sites**.
+
+Le scénario fictif déroule la réception, le stockage, le réapprovisionnement N0, le prélèvement, le filmage et l’expédition. **Rejouer**, **Pause** et **Étape suivante** permettent d’inspecter le plan, l’occupation et les mesures. Le scénario reproductible utilise ses propres données. Les réglages du site de démonstration ouvert dans l’éditeur s’enregistrent dans ce même site.
+
+Le catalogue des articles, l’inventaire et les commandes des sites se configurent via l’API documentée. La simulation de commande utilise des événements séquentiels et des trajets sur le graphe. La supervision de la flotte couvre les vérifications d’emprise et de réservations à chaque pas. Les cotes du plan et du bras de démonstration sont fictives. [Contrats de données et de transport](contracts/README.md)
 
 ## Arborescence
 
 | Répertoire | Rôle |
 | --- | --- |
-| `backend/` | Service Python et socle des futurs moteurs métier et de simulation |
+| `backend/` | Service Python, moteurs métier et simulation |
 | `frontend/` | Application de bureau Rust, état d’interface et rendu |
 | `contracts/` | Emplacements des schémas et événements de communication |
 | `configuration/` | Emplacements des données métier configurables |
@@ -126,13 +134,13 @@ Après avoir enregistré une **Zone de stockage** dans le plan, choisir **Config
 
 Utiliser **Configurer les allées** pour tracer les axes principaux et les allées internes. Renseigner deux extrémités horizontales ou verticales et la largeur du couloir en mètres. **Prévisualiser les allées** montre le réseau et ses jonctions. **Enregistrer les allées** le conserve pour le site. Pour placer une croix de filmage, ajouter une zone de catégorie **Filmage** dans **Modifier le plan**.
 
-Le calcul des travées et des allées suit les axes du plan. Les deux voies virtuelles et les jonctions décrivent la géométrie de la simulation. Les règles de sens, de croisement et de dégagement de manœuvre seront ajoutées avec la navigation.
+Le calcul des travées et des allées suit les axes du plan. Les deux voies virtuelles et les jonctions décrivent la géométrie utilisée par la navigation.
 
 Utiliser **Vérifier le plan** dans le panneau **Sites** pour analyser la configuration enregistrée. Le rapport identifie les erreurs d’emprise, les zones qui se chevauchent, les éléments manquants et les groupes d’allées isolés. La vérification se fait en lecture seule et porte sur la géométrie du site.
 
 Depuis **Flotte**, ouvrir **Catalogue des chariots** ou **Fiche du modèle** pour le véhicule sélectionné. Les fiches Jungheinrich provisoires précisent la configuration et la source de chaque mesure. Les champs **À préciser** restent disponibles pour renseigner les cotes du véhicule réel dans un profil local documenté. [Contrat du catalogue](contracts/README.md#catalogue-des-chariots)
 
-Le moteur Python `vehicle_kinematics` calcule le déplacement et l’emprise rectangulaire d’un chariot simulé. La pose est au centre de l’essieu fixe, le cap est en radians et les longueurs en mètres. Chaque état de charge fournit des limites de vitesse et de braquage. La conversion d’un profil requiert les deux porte-à-faux en plus de l’empattement et de la largeur. L’animation de la flotte sera raccordée avec l’horloge de simulation.
+Le moteur Python `vehicle_kinematics` calcule le déplacement et l’emprise rectangulaire d’un chariot simulé. La pose est au centre de l’essieu fixe, le cap est en radians et les longueurs en mètres. Chaque état de charge fournit des limites de vitesse et de braquage. La conversion d’un profil requiert les deux porte-à-faux en plus de l’empattement et de la largeur. Les sessions simulées appliquent ces profils à chaque pas.
 
 Le module Python `navigation_graph` construit un graphe métrique à partir des allées. Il relie les voies aux jonctions compatibles et recherche un chemin de moindre distance avec un filtre d’arcs facultatif. Les chemins décrivent des liaisons géométriques avant application des règles de circulation et de gabarit.
 

@@ -12,6 +12,7 @@ __pycache__/
 # Cargo build output
 /frontend/target/
 /IntraCore.exe
+/Lancer IntraCore.lnk
 /dist/
 
 # Local configuration and design inputs

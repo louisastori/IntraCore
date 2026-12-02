@@ -1,6 +1,6 @@
 # IntraCore — Feuille de route
 
-**35/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-order-route-optimization/tasks.md)
+**36/36 changements terminés.** Le suivi est manuel. Cochez chaque changement après sa validation et son archivage. [Dernier changement archivé](openspec/changes/archive/2026-12-02-implement-warehouse-digital-twin/tasks.md)
 
 ## Phase 01 — Fondations techniques (5/5)
 
@@ -58,9 +58,9 @@
 - [x] Évaluation de la stabilité des charges — `implement-pallet-stability`
 - [x] Optimisation du parcours et du chargement — `implement-order-route-optimization`
 
-## Phase 08 — Intégration globale (0/1)
+## Phase 08 — Intégration globale (1/1)
 
-- [ ] Simulation complète et statistiques — `implement-warehouse-digital-twin`
+- [x] Simulation complète et statistiques — `implement-warehouse-digital-twin`
 
 ## Premier MVP
 

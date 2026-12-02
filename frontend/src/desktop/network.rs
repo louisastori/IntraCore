@@ -10,6 +10,7 @@ use crate::domain::WarehouseSnapshot;
 use crate::fleet_telemetry::FleetTelemetry;
 use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
+use crate::twin_replay::TwinReplay;
 use crate::validation::ValidationReport;
 use crate::vehicle_catalog::VehicleProfile;
 
@@ -58,6 +59,7 @@ pub enum BackendEvent {
         sequence: u64,
         result: Result<FleetTelemetry, String>,
     },
+    Twin(Result<Box<TwinReplay>, String>),
 }
 
 pub enum BackendCommand {
@@ -76,6 +78,7 @@ pub enum BackendCommand {
     ValidateSite(ValidationRequest),
     LoadCatalog(CatalogRequest),
     LoadSupervision(SupervisionRequest),
+    SimulateDemo,
 }
 
 pub struct BackendMonitor {
@@ -216,6 +219,9 @@ async fn handle_commands(
                 sequence: request.sequence,
                 result: client.fetch_supervision(&request.site_id).await,
             },
+            BackendCommand::SimulateDemo => {
+                BackendEvent::Twin(client.simulate_demo().await.map(Box::new))
+            }
             BackendCommand::LoadCatalog(request) => {
                 let result = match request.operation {
                     CatalogOperation::List => client

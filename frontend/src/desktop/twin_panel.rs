@@ -1,0 +1,376 @@
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+};
+
+use crate::aisles::AisleKind;
+use crate::layout::LayoutKind;
+use crate::twin_replay::{ArmSegment, Point3, TwinEvent, TwinReplay};
+
+use super::view::{AISLE_FILL, ALERT_RED, LOGISTICS_BLUE, MAIN_RED, RACK_GREEN, vehicle_color};
+
+const EMPTY: Color32 = Color32::from_rgb(89, 100, 116);
+const OCCUPIED: Color32 = Color32::from_rgb(25, 117, 75);
+const RESERVED: Color32 = Color32::from_rgb(255, 166, 88);
+const SPEED: u64 = 12;
+
+#[derive(Default)]
+pub struct TwinPanel {
+    opened: bool,
+    loading: bool,
+    replay: Option<Box<TwinReplay>>,
+    error: Option<String>,
+    elapsed_ms: u64,
+    played_from: Option<(Instant, u64)>,
+}
+
+impl TwinPanel {
+    pub fn begin(&mut self) -> bool {
+        self.opened = true;
+        if self.loading {
+            return false;
+        }
+        self.loading = true;
+        self.replay = None;
+        self.error = None;
+        self.elapsed_ms = 0;
+        self.played_from = None;
+        true
+    }
+
+    pub fn receive(&mut self, result: Result<Box<TwinReplay>, String>) {
+        self.loading = false;
+        match result {
+            Ok(replay) => {
+                self.replay = Some(replay);
+                self.played_from = Some((Instant::now(), 0));
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub fn show(&mut self, context: &egui::Context) {
+        let mut open = self.opened;
+        egui::Window::new("Simulation de commande")
+            .open(&mut open)
+            .default_width(790.0)
+            .min_width(475.0)
+            .vscroll(true)
+            .show(context, |ui| {
+                if self.loading {
+                    ui.spinner();
+                    ui.label("Calcul du scénario…");
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(ALERT_RED, error);
+                }
+                if let Some(replay) = &self.replay {
+                    if let Some((started, origin)) = self.played_from {
+                        let played = started.elapsed().as_millis() as u64;
+                        self.elapsed_ms = (origin + played * SPEED).min(replay.stats.elapsed_ms);
+                        if self.elapsed_ms >= replay.stats.elapsed_ms {
+                            self.played_from = None;
+                        } else {
+                            context.request_repaint_after(Duration::from_millis(32));
+                        }
+                    }
+                    ui.label(RichText::new(&replay.order.store).strong());
+                    controls(ui, replay, &mut self.elapsed_ms, &mut self.played_from);
+                    let active = replay
+                        .events
+                        .iter()
+                        .find(|event| self.elapsed_ms < event.end_ms);
+                    map(ui, replay, active, self.elapsed_ms);
+                    describe(ui, replay, active);
+                    if let Some(event) = active.filter(|event| {
+                        !event.arm.is_empty() && self.elapsed_ms >= event.start_ms + event.travel_ms
+                    }) {
+                        arm(ui, &event.arm);
+                    }
+                    stats(ui, replay);
+                }
+            });
+        self.opened = open;
+    }
+}
+
+fn controls(
+    ui: &mut Ui,
+    replay: &TwinReplay,
+    elapsed_ms: &mut u64,
+    played_from: &mut Option<(Instant, u64)>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Rejouer").clicked() {
+            *elapsed_ms = 0;
+            *played_from = Some((Instant::now(), 0));
+        }
+        let action = if played_from.is_some() {
+            "Pause"
+        } else {
+            "Lecture"
+        };
+        if ui
+            .add_enabled(
+                *elapsed_ms < replay.stats.elapsed_ms,
+                egui::Button::new(action),
+            )
+            .clicked()
+        {
+            *played_from = if played_from.is_some() {
+                None
+            } else {
+                Some((Instant::now(), *elapsed_ms))
+            };
+        }
+        if ui
+            .add_enabled(
+                *elapsed_ms < replay.stats.elapsed_ms,
+                egui::Button::new("Étape suivante"),
+            )
+            .clicked()
+            && let Some(event) = replay
+                .events
+                .iter()
+                .find(|event| *elapsed_ms < event.end_ms)
+        {
+            *elapsed_ms = event.end_ms;
+            *played_from = None;
+        }
+        ui.label(format!(
+            "{:.1} / {:.1} s simulées · lecture ×{SPEED}",
+            *elapsed_ms as f64 / 1000.0,
+            replay.stats.elapsed_ms as f64 / 1000.0,
+        ));
+    });
+    if ui
+        .add(
+            egui::Slider::new(elapsed_ms, 0..=replay.stats.elapsed_ms)
+                .text("Temps simulé")
+                .show_value(false),
+        )
+        .changed()
+    {
+        *played_from = None;
+    }
+}
+
+fn describe(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>) {
+    if let Some(event) = active {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(event.phase.label()).strong());
+            if let Some(sku) = &event.sku {
+                ui.label(sku);
+            }
+            if let Some(actor) = event.actor {
+                ui.colored_label(vehicle_color(actor), format!("Chariot {}", actor.code()));
+            }
+        });
+    } else if let Some(problem) = &replay.blocked {
+        ui.colored_label(
+            ALERT_RED,
+            format!("▲ {} · {}", problem.phase.label(), problem.message),
+        );
+    } else if replay.stats.dispatched_orders > 0 {
+        ui.label(RichText::new("Commande expédiée en simulation").strong());
+    }
+}
+
+fn stats(ui: &mut Ui, replay: &TwinReplay) {
+    let stats = &replay.stats;
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "{} palettes reçues · {} stockées · {} réapprovisionnées",
+            stats.received_pallets, stats.stored_pallets, stats.replenished_pallets
+        ));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "{} articles prélevés · {} palettes filmées · {} commandes expédiées",
+            stats.picked_units, stats.wrapped_pallets, stats.dispatched_orders
+        ));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "1B {:.1} m · 5 {:.1} m",
+            stats.distance_1b_m, stats.distance_5_m
+        ));
+        if let Some(packing) = &replay.packing {
+            ui.separator();
+            ui.label(format!("Charge préparée {:.2} kg", packing.mass_kg));
+        }
+    });
+}
+
+fn map(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>, elapsed_ms: u64) {
+    let size = ui.available_width();
+    let (frame, _) = ui.allocate_exact_size(
+        Vec2::new(size, (size * 0.53).clamp(245.0, 390.0)),
+        Sense::hover(),
+    );
+    let painter = ui.painter_at(frame);
+    painter.rect_filled(frame, 6.0, Color32::from_rgb(8, 15, 28));
+    let space = frame.shrink(14.0);
+    let dimensions = &replay.site.dimensions;
+    let scale = (f64::from(space.width()) / dimensions.length_m)
+        .min(f64::from(space.height()) / dimensions.width_m);
+    let bounds = Rect::from_center_size(
+        space.center(),
+        Vec2::new(
+            (dimensions.length_m * scale) as f32,
+            (dimensions.width_m * scale) as f32,
+        ),
+    );
+    let project = |[x, y]: [f64; 2]| {
+        Pos2::new(
+            bounds.left() + (x * scale) as f32,
+            bounds.bottom() - (y * scale) as f32,
+        )
+    };
+    let metric_rect =
+        |x, y, length, width| Rect::from_min_max(project([x, y + width]), project([x + length, y]));
+    painter.rect_stroke(bounds, 0.0, Stroke::new(1.0, EMPTY), StrokeKind::Inside);
+    for zone in &replay.layout.elements {
+        let rect = metric_rect(zone.x_m, zone.y_m, zone.length_m, zone.width_m);
+        let color = match zone.kind {
+            LayoutKind::RackArea => RACK_GREEN,
+            LayoutKind::Obstacle => ALERT_RED,
+            _ => LOGISTICS_BLUE,
+        };
+        painter.rect_filled(rect, 1.0, color.gamma_multiply(0.28));
+        if zone.kind == LayoutKind::Wrapping {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "×",
+                FontId::proportional(17.0),
+                color,
+            );
+        } else if matches!(zone.kind, LayoutKind::Receiving | LayoutKind::Dispatch) {
+            painter.text(
+                Pos2::new(rect.center().x, bounds.top() + 4.0),
+                Align2::CENTER_TOP,
+                zone.kind.label(),
+                FontId::proportional(12.0),
+                color,
+            );
+        }
+    }
+    for aisle in &replay.aisles.aisles {
+        let area = &aisle.bounds;
+        let rect = metric_rect(
+            area.min_x_m,
+            area.min_y_m,
+            area.max_x_m - area.min_x_m,
+            area.max_y_m - area.min_y_m,
+        );
+        let color = if aisle.definition.kind == AisleKind::Main {
+            MAIN_RED.gamma_multiply(0.5)
+        } else {
+            AISLE_FILL
+        };
+        painter.rect_filled(rect, 0.0, color);
+    }
+    let mut occupied: HashSet<_> = replay
+        .initially_occupied
+        .iter()
+        .map(|location| location.key())
+        .collect();
+    for event in replay
+        .events
+        .iter()
+        .take_while(|event| event.end_ms <= elapsed_ms)
+    {
+        if let Some(location) = &event.vacated {
+            occupied.remove(&location.key());
+        }
+        if let Some(location) = &event.filled {
+            occupied.insert(location.key());
+        }
+    }
+    for bay in &replay.racks {
+        let rect = metric_rect(bay.x_m, bay.y_m, bay.length_m, bay.width_m);
+        let any = bay
+            .levels
+            .iter()
+            .any(|level| occupied.contains(&(bay.id.as_str(), level.id.as_str())));
+        painter.rect_filled(rect.shrink(0.4), 0.0, if any { OCCUPIED } else { EMPTY });
+        if occupied.contains(&(bay.id.as_str(), "N0")) {
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, RACK_GREEN), StrokeKind::Inside);
+        }
+    }
+    if let Some(event) = active {
+        let path: Vec<Pos2> = event.path.iter().map(|point| project(*point)).collect();
+        if path.len() > 1 {
+            painter.extend(Shape::dashed_line(
+                &path,
+                Stroke::new(2.0, RESERVED),
+                6.0,
+                4.0,
+            ));
+        }
+        if let Some(actor) = event.actor
+            && let Some(position) = position_at(&path, elapsed_ms - event.start_ms, event.travel_ms)
+        {
+            let color = vehicle_color(actor);
+            painter.circle_filled(position, 5.0, color);
+            painter.circle_stroke(position, 8.0, Stroke::new(1.0, color.gamma_multiply(0.5)));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(EMPTY, "Emplacement vide");
+        ui.colored_label(RACK_GREEN, "Emplacement occupé");
+        ui.colored_label(RESERVED, "Trajet en cours");
+    });
+}
+
+fn position_at(path: &[Pos2], elapsed: u64, travel: u64) -> Option<Pos2> {
+    let final_point = *path.last()?;
+    if elapsed >= travel {
+        return Some(final_point);
+    }
+    let length: f32 = path.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
+    let mut remaining = length * (elapsed as f32 / travel as f32);
+    for pair in path.windows(2) {
+        let distance = pair[0].distance(pair[1]);
+        if distance > 0.0 && remaining <= distance {
+            return Some(pair[0].lerp(pair[1], remaining / distance));
+        }
+        remaining -= distance;
+    }
+    Some(final_point)
+}
+
+fn arm(ui: &mut Ui, segments: &[ArmSegment]) {
+    ui.label("Bras simulé · position de dépôt");
+    let (frame, _) = ui.allocate_exact_size(Vec2::new(170.0, 64.0), Sense::hover());
+    let painter = ui.painter_at(frame);
+    let project = |point: &Point3| {
+        frame.center()
+            + Vec2::new(
+                (point.x_m * 22.0 - point.y_m * 13.0) as f32,
+                (10.0 - point.z_m * 28.0 + point.y_m * 8.0) as f32,
+            )
+    };
+    for segment in segments {
+        let end = project(&segment.end);
+        painter.line_segment([project(&segment.start), end], Stroke::new(3.0, RACK_GREEN));
+        painter.circle_filled(end, 3.0, LOGISTICS_BLUE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_interpolates_travel_distance_and_stops_at_destination() {
+        let path = [Pos2::ZERO, Pos2::new(10.0, 0.0), Pos2::new(10.0, 30.0)];
+        assert_eq!(position_at(&path, 50, 100), Some(Pos2::new(10.0, 10.0)));
+        assert_eq!(position_at(&path, 100, 100), Some(path[2]));
+        assert_eq!(position_at(&[], 50, 100), None);
+    }
+}

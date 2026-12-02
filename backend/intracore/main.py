@@ -14,6 +14,7 @@ from intracore.aisle_configuration import AisleFiles, aisle_router, checked_netw
 from intracore.aisles import AisleNetwork, AislePlan, Bounds
 from intracore.arm_kinematics import arm_kinematics_router
 from intracore.collision_detection import fixed_obstacles
+from intracore.digital_twin_routes import demo_router, twin_router
 from intracore.domain import SiteDefinition
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.mobile_arm_coordination import mobile_arm_router
@@ -113,6 +114,9 @@ def configure_sites(
         mobile_arm_router(picking, sessions, site_patterns, site_aisles)
     )
     application.include_router(order_plan_router(picking, site_patterns, site_aisles))
+    application.include_router(
+        twin_router(picking, layouts, site_patterns, site_aisles)
+    )
 
     @application.get("/api/v1/sites/{site_id}/validation")
     async def validation(site_id: str) -> ValidationReport:
@@ -150,6 +154,7 @@ def create_app(
     application.include_router(arm_kinematics_router())
     application.include_router(packing_router())
     application.include_router(stability_router())
+    application.include_router(demo_router())
     if repository is not None:
         products = ProductFiles(repository.path.with_name("products-v1.json"))
         application.include_router(product_router(products))

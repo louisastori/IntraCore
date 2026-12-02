@@ -92,6 +92,28 @@ gabarit `pallet`. Les points sont projetés sur les voies, et le plan liste
 les arrêts et unités dans l’ordre, la trajectoire, les références manquantes
 au N0 ou inaccessibles et le placement stable. Les quantités restent intactes.
 
+## Simulation de commande v1
+
+`GET /api/v1/simulation-demo` fournit un rapport rejouable déterministe sur un
+entrepôt fictif. `POST /api/v1/sites/{site_id}/orders/{order_id}/simulation`
+essaie le scénario avec un site et une commande enregistrés. Le rapport contient
+le plan, les allées, les travées, l’occupation initiale, les événements
+horodatés en millisecondes, la disposition de chargement projetée et les
+statistiques des opérations réalisées. L’objet `blocked` indique l’étape
+impossible lorsque le scénario s’interrompt.
+
+Le corps de la requête personnalisée indique les identifiants `receiving_zone`,
+`wrapping_zone` et `dispatch_zone`, `start_1b`, `serpentine`, `pallet`,
+`deck_origin` en repère chariot et le modèle `arm`. Les palettes sont
+réceptionnées auparavant via l’API des palettes. `arrivals` affecte chacune
+à une réserve avec `pallet_id` et `reserve` (travée et niveau). Le scénario
+reçoit les vitesses `speed_1b_m_s` et `speed_5_m_s` et les durées
+`handling_ms`, `pick_ms` et `wrap_ms`. Il prend une commande avant son
+premier prélèvement et charge au plus 256 unités sur une palette. Les
+réapprovisionnements sont calculés avant le départ de la tournée. Les trajets
+sont mesurés entre les points d’accès sur les voies. Les données d’exploitation
+sont lues pour créer un scénario isolé.
+
 ## Instantané multisite v1
 
 Le document porte la version de chaîne `"1"` dans `schema_version` et deux tableaux, `sites` et `vehicles`. Un état vide fournit les deux tableaux vides. Le backend Python valide les données et le frontend Rust lit et écrit leur représentation typée avec Serde.

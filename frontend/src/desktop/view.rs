@@ -22,13 +22,13 @@ const MUTED: Color32 = Color32::from_rgb(157, 171, 201);
 const EDGE: Color32 = Color32::from_rgb(53, 67, 92);
 const CYAN: Color32 = Color32::from_rgb(76, 215, 246);
 const AMBER: Color32 = Color32::from_rgb(255, 185, 95);
-const LOGISTICS_BLUE: Color32 = Color32::from_rgb(112, 173, 248);
-const RACK_GREEN: Color32 = Color32::from_rgb(121, 205, 150);
-const MAIN_RED: Color32 = Color32::from_rgb(225, 105, 109);
-const AISLE_FILL: Color32 = Color32::from_rgb(43, 48, 57);
+pub(super) const LOGISTICS_BLUE: Color32 = Color32::from_rgb(112, 173, 248);
+pub(super) const RACK_GREEN: Color32 = Color32::from_rgb(121, 205, 150);
+pub(super) const MAIN_RED: Color32 = Color32::from_rgb(225, 105, 109);
+pub(super) const AISLE_FILL: Color32 = Color32::from_rgb(43, 48, 57);
 const PICKER_YELLOW: Color32 = Color32::from_rgb(255, 221, 88);
 const FORKLIFT_VIOLET: Color32 = Color32::from_rgb(190, 149, 255);
-const ALERT_RED: Color32 = Color32::from_rgb(255, 100, 104);
+pub(super) const ALERT_RED: Color32 = Color32::from_rgb(255, 100, 104);
 
 pub fn configure(context: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -63,6 +63,7 @@ pub enum PlanAction {
     ValidateSite(String),
     OpenCatalog(CatalogOperation),
     ToggleSupervision,
+    SimulateDemo,
 }
 
 pub fn show(
@@ -228,6 +229,12 @@ fn site_list(
         .clicked()
     {
         return Some(PlanAction::ToggleSupervision);
+    }
+    if ui
+        .add_enabled(available, egui::Button::new("Simuler une commande"))
+        .clicked()
+    {
+        return Some(PlanAction::SimulateDemo);
     }
     None
 }
@@ -709,7 +716,7 @@ fn paint_traffic(
     }
 }
 
-fn vehicle_color(category: VehicleCategory) -> Color32 {
+pub(super) fn vehicle_color(category: VehicleCategory) -> Color32 {
     match category {
         VehicleCategory::Category1B => PICKER_YELLOW,
         VehicleCategory::Category5 => FORKLIFT_VIOLET,

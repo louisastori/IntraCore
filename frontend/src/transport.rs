@@ -14,6 +14,7 @@ use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::fleet_telemetry::FleetTelemetry;
 use crate::layout::SiteLayout;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
+use crate::twin_replay::TwinReplay;
 use crate::validation::ValidationReport;
 use crate::vehicle_catalog::{VehicleCatalog, VehicleProfile};
 
@@ -88,6 +89,11 @@ impl WarehouseClient {
     pub async fn fetch_supervision(&self, site_id: &str) -> Result<FleetTelemetry, String> {
         let url = self.sites_url(&[site_id, "simulation", "supervision"])?;
         send_json(self.http.get(url), "La télémétrie de flotte est invalide.").await
+    }
+
+    pub async fn simulate_demo(&self) -> Result<TwinReplay, String> {
+        let url = self.api_url(&["simulation-demo"])?;
+        send_json(self.http.get(url), "Le rapport de simulation est invalide.").await
     }
 
     pub async fn vehicle_models(&self) -> Result<VehicleCatalog, String> {

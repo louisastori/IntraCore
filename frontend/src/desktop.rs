@@ -7,6 +7,7 @@ mod layout_editor;
 mod network;
 mod rack_editor;
 mod supervision_monitor;
+mod twin_panel;
 mod validation_report;
 mod view;
 
@@ -23,6 +24,7 @@ use layout_editor::{LayoutAction, LayoutEditor};
 use network::{BackendCommand, BackendEvent, BackendMonitor};
 use rack_editor::{RackOperation, RackRequest, RackWorkspace};
 use supervision_monitor::SupervisionMonitor;
+use twin_panel::TwinPanel;
 use validation_report::ValidationWorkspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +163,7 @@ struct Workspace {
     validation: ValidationWorkspace,
     catalog: CatalogWorkspace,
     supervision: SupervisionMonitor,
+    twin: TwinPanel,
 }
 
 impl Workspace {
@@ -199,6 +202,19 @@ impl Workspace {
     fn request_aisles(&mut self) {
         if let Some(request) = self.aisles.begin(AisleOperation::Load) {
             self.send_aisle_request(request);
+        }
+    }
+
+    fn request_twin(&mut self) {
+        if self.twin.begin()
+            && self
+                .monitor
+                .commands
+                .send(BackendCommand::SimulateDemo)
+                .is_err()
+        {
+            self.twin
+                .receive(Err("Le backend est indisponible.".into()));
         }
     }
 
@@ -325,6 +341,7 @@ impl eframe::App for Workspace {
                 BackendEvent::Supervision { sequence, result } => {
                     self.supervision.receive(sequence, result)
                 }
+                BackendEvent::Twin(result) => self.twin.receive(result),
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
@@ -426,6 +443,7 @@ impl eframe::App for Workspace {
                 }
             }
             Some(view::PlanAction::ToggleSupervision) => self.supervision.toggle(),
+            Some(view::PlanAction::SimulateDemo) => self.request_twin(),
             None => {}
         }
         if self.supervision.enabled() {
@@ -448,6 +466,7 @@ impl eframe::App for Workspace {
         }
         self.validation.show(ui.ctx());
         self.catalog.show(ui.ctx());
+        self.twin.show(ui.ctx());
         if let Some(editor) = &mut self.editor {
             let command = editor.show(ui.ctx());
             if let Some(command) = command
@@ -495,6 +514,7 @@ pub fn launch() -> eframe::Result {
                 validation: ValidationWorkspace::default(),
                 catalog: CatalogWorkspace::default(),
                 supervision: SupervisionMonitor::default(),
+                twin: TwinPanel::default(),
             }))
         }),
     );
