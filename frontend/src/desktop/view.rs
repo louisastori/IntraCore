@@ -8,6 +8,7 @@ use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
 use crate::layout::{LayoutKind, SiteLayout};
 use crate::racks::RackPattern;
 
+use super::catalog_panel::CatalogOperation;
 use super::editor::SiteEditor;
 use super::{ConnectionStatus, DesktopState, Source};
 
@@ -54,6 +55,7 @@ pub enum PlanAction {
     EditRacks,
     ConfigureAisles,
     ValidateSite(String),
+    OpenCatalog(CatalogOperation),
 }
 
 pub fn show(
@@ -76,7 +78,16 @@ pub fn show(
     egui::Panel::right("inspector")
         .exact_size(268.0)
         .frame(panel(SURFACE))
-        .show(ui, |ui| inspector(ui, state));
+        .show(ui, |ui| {
+            let available = matches!(connection, ConnectionStatus::Available)
+                && editor.is_none()
+                && !layout.editing
+                && !layout.loading
+                && !layout.configuration_busy;
+            if let Some(operation) = inspector(ui, state, available) {
+                site_to_open = Some(PlanAction::OpenCatalog(operation));
+            }
+        });
     egui::CentralPanel::default()
         .frame(panel(BACKGROUND))
         .show(ui, |ui| supervision(ui, state, connection, &layout));
@@ -202,7 +213,11 @@ fn site_list(
     None
 }
 
-fn inspector(ui: &mut Ui, state: &mut DesktopState) {
+fn inspector(
+    ui: &mut Ui,
+    state: &mut DesktopState,
+    catalog_available: bool,
+) -> Option<CatalogOperation> {
     ui.heading("Flotte");
     ui.add_space(10.0);
     let mut selected = None;
@@ -238,7 +253,20 @@ fn inspector(ui: &mut Ui, state: &mut DesktopState) {
         ui.monospace(format!("X  {:.2} m", vehicle.pose.x_m));
         ui.monospace(format!("Y  {:.2} m", vehicle.pose.y_m));
         ui.monospace(format!("Angle  {:.2} rad", vehicle.pose.heading_rad));
+        if ui
+            .add_enabled(catalog_available, egui::Button::new("Fiche du modèle"))
+            .clicked()
+        {
+            return Some(CatalogOperation::Model(vehicle.model_id.clone()));
+        }
     }
+    ui.add_space(10.0);
+    ui.add_enabled(
+        catalog_available,
+        egui::Button::new("Catalogue des chariots"),
+    )
+    .clicked()
+    .then_some(CatalogOperation::List)
 }
 
 fn supervision(

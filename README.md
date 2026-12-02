@@ -130,6 +130,8 @@ Le calcul des travées et des allées suit les axes du plan. Les deux voies virt
 
 Utiliser **Vérifier le plan** dans le panneau **Sites** pour analyser la configuration enregistrée. Le rapport identifie les erreurs d’emprise, les zones qui se chevauchent, les éléments manquants et les groupes d’allées isolés. La vérification se fait en lecture seule et porte sur la géométrie du site.
 
+Depuis **Flotte**, ouvrir **Catalogue des chariots** ou **Fiche du modèle** pour le véhicule sélectionné. Les fiches Jungheinrich provisoires précisent la configuration et la source de chaque mesure. Les champs **À préciser** restent disponibles pour renseigner les cotes du véhicule réel dans un profil local documenté. [Contrat du catalogue](contracts/README.md#catalogue-des-chariots)
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.

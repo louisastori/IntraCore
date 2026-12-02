@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "profiles": [
+    {
+      "id": "jungheinrich-ece-225",
+      "aliases": ["model-1b-demo"],
+      "manufacturer": "Jungheinrich",
+      "designation": "ECE 225",
+      "variant": "Compartiment L, drivePLUS, fourches de 2,40 m, section de charge relevée",
+      "role": "1B",
+      "provisional": true,
+      "sources": [
+        {
+          "id": "vdidata",
+          "title": "Jungheinrich ECE 2, tableau VDI ECE 225",
+          "revision": "05/2025",
+          "url": "https://media.prod.shop.jungheinrichcloud.com/PCMSS/en/8eff1330f571022916e5dd65d95299cb2f9cb719.pdf",
+          "pages": [3, 4],
+          "configuration": "Colonne ECE 225, batterie L, drivePLUS, fourches de 2,40 m et section de charge relevée. Le rayon Wa est la cote nominale du tableau."
+        }
+      ],
+      "nominal": {
+        "length_m": {"value": 3.67, "source_id": "vdidata"},
+        "width_m": {"value": 0.81, "source_id": "vdidata"},
+        "wheelbase_m": {"value": 2.57, "source_id": "vdidata"},
+        "turning_radius_m": {"value": 2.788, "source_id": "vdidata"},
+        "lift_height_m": {"value": 0.125, "source_id": "vdidata"},
+        "capacity_kg": {"value": 2500, "source_id": "vdidata"},
+        "mass_kg": {"value": 975, "source_id": "vdidata"}
+      },
+      "laden": {"speed_m_s": {"value": 2.5555555555555554, "source_id": "vdidata"}},
+      "unladen": {"speed_m_s": {"value": 3.888888888888889, "source_id": "vdidata"}}
+    },
+    {
+      "id": "jungheinrich-etv-216",
+      "aliases": ["model-5-demo"],
+      "manufacturer": "Jungheinrich",
+      "designation": "ETV 216",
+      "variant": "Configuration VDI Efficiency, fourches de 1,15 m et levée de 5,60 m",
+      "role": "5",
+      "provisional": true,
+      "sources": [
+        {
+          "id": "vdidata",
+          "title": "Jungheinrich ETV/ETM 2, tableau VDI ETV 216",
+          "revision": "11/2026",
+          "url": "https://media-live2.prod.scw.jungheinrichcloud.com/resource/blob/2620352/45614d69de3b6cca75a0369f6131392e/etm-v-2-sng-2021-specsheet-en-2026-11-pdf-data.pdf",
+          "pages": [5, 6],
+          "configuration": "Colonne ETV 216, performances Efficiency et configuration nominale du tableau. La longueur dépend de la batterie, du mât et des fourches. Le rayon Wa est la cote nominale du tableau."
+        }
+      ],
+      "nominal": {
+        "length_m": {"value": 2.408, "source_id": "vdidata"},
+        "width_m": {"value": 1.27, "source_id": "vdidata"},
+        "wheelbase_m": {"value": 1.46, "source_id": "vdidata"},
+        "turning_radius_m": {"value": 1.67, "source_id": "vdidata"},
+        "lift_height_m": {"value": 5.6, "source_id": "vdidata"},
+        "capacity_kg": {"value": 1600, "source_id": "vdidata"},
+        "mass_kg": {"value": 3136, "source_id": "vdidata"}
+      },
+      "laden": {"speed_m_s": {"value": 3.0555555555555554, "source_id": "vdidata"}},
+      "unladen": {"speed_m_s": {"value": 3.0555555555555554, "source_id": "vdidata"}}
+    }
+  ]
+}

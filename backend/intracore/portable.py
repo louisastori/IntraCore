@@ -23,10 +23,12 @@ def bind_local_socket() -> socket.socket:
 
 def main() -> None:
     repository = SnapshotFile.local()
+    vehicle_catalog = None
     if getattr(sys, "frozen", False):
         demo = Path(sys.executable).with_name("warehouse-snapshot-v1.json")
         repository = SnapshotFile(repository.path, demo)
-    app = create_app(repository=repository)
+        vehicle_catalog = demo.with_name("vehicle-models-reference-v1.json")
+    app = create_app(repository=repository, vehicle_catalog=vehicle_catalog)
     config = uvicorn.Config(
         app,
         loop="asyncio",

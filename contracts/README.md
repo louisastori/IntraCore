@@ -79,3 +79,11 @@ Le dossier `sites-v1-aisles/` conserve les définitions à côté du fichier de 
 `GET /api/v1/sites/{site_id}/validation` retourne `schema_version` égal à `"1"`, `site_id` et la liste `diagnostics`. Chaque entrée contient `code`, `severity` (`error` ou `warning`), un `message` en français et des `references` vers les éléments concernés. Chaque référence fournit `kind` (`zone`, `bay` ou `aisle`) et `id`.
 
 Le rapport liste les erreurs avant les avertissements, puis les trie par code et par référence. Une liste vide signifie qu’aucune anomalie géométrique n’a été détectée. La consultation laisse les fichiers du site intacts. Un site absent renvoie HTTP `404` et une configuration enregistrée illisible renvoie HTTP `500`.
+
+### Catalogue des chariots
+
+`GET /api/v1/vehicle-models` renvoie un document v1 avec `schema_version` et `profiles`. `GET /api/v1/vehicle-models/{model_id}` renvoie la fiche identifiée par son `id` ou l’un de ses `aliases`. Les identifiants historiques de la démonstration restent valides.
+
+Chaque profil indique le fabricant, la désignation, la variante, le rôle de simulation et le caractère provisoire. Dans `nominal`, `laden` et `unladen`, chaque cote présente associe sa `value` en unités SI à un `source_id` déclaré dans `sources`. Les cotes inconnues sont facultatives. Le rayon nominal `Wa` est une cote constructeur distincte des rayons renseignés séparément à vide et en charge.
+
+Pour ajouter des profils, créer un fichier facultatif `vehicle-models-v1.json` à côté du fichier d’état des sites et utiliser la structure du catalogue livré. Les identifiants et alias doivent être uniques dans tout le catalogue. Une extension invalide renvoie HTTP `500` sur les lectures du catalogue. Un identifiant de modèle inconnu renvoie HTTP `404`. [Catalogue de référence](../configuration/vehicles/jungheinrich/models-v1.json)

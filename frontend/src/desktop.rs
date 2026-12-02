@@ -1,4 +1,5 @@
 mod aisle_editor;
+mod catalog_panel;
 mod editor;
 mod form;
 mod launcher;
@@ -14,6 +15,7 @@ use crate::WINDOW_TITLE;
 use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
 use crate::layout::SiteLayout;
 use aisle_editor::{AisleOperation, AisleRequest, AisleWorkspace};
+use catalog_panel::CatalogWorkspace;
 use editor::SiteEditor;
 use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
@@ -155,6 +157,7 @@ struct Workspace {
     racks: RackWorkspace,
     aisles: AisleWorkspace,
     validation: ValidationWorkspace,
+    catalog: CatalogWorkspace,
 }
 
 impl Workspace {
@@ -312,6 +315,9 @@ impl eframe::App for Workspace {
                 BackendEvent::Validation { sequence, result } => {
                     self.validation.receive(sequence, result)
                 }
+                BackendEvent::Catalog { sequence, result } => {
+                    self.catalog.receive(sequence, result)
+                }
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
@@ -368,7 +374,8 @@ impl eframe::App for Workspace {
                 preview: self.racks.preview(),
                 configuration_busy: self.racks.busy()
                     || self.aisles.busy()
-                    || self.validation.is_open(),
+                    || self.validation.is_open()
+                    || self.catalog.is_open(),
                 aisles: self.aisles.rendered(),
             },
         );
@@ -397,9 +404,23 @@ impl eframe::App for Workspace {
                         .receive(sequence, Err("Le backend est indisponible.".into()));
                 }
             }
+            Some(view::PlanAction::OpenCatalog(operation)) => {
+                let request = self.catalog.begin(operation);
+                let sequence = request.sequence;
+                if self
+                    .monitor
+                    .commands
+                    .send(BackendCommand::LoadCatalog(request))
+                    .is_err()
+                {
+                    self.catalog
+                        .receive(sequence, Err("Le backend est indisponible.".into()));
+                }
+            }
             None => {}
         }
         self.validation.show(ui.ctx());
+        self.catalog.show(ui.ctx());
         if let Some(editor) = &mut self.editor {
             let command = editor.show(ui.ctx());
             if let Some(command) = command
@@ -445,6 +466,7 @@ pub fn launch() -> eframe::Result {
                 racks: RackWorkspace::default(),
                 aisles: AisleWorkspace::default(),
                 validation: ValidationWorkspace::default(),
+                catalog: CatalogWorkspace::default(),
             }))
         }),
     );

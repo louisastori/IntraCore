@@ -44,6 +44,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $bundle 'IntraCoreBackend') -Destination $backendPackage -Recurse
     $demo = Join-Path $project 'contracts/examples/warehouse-snapshot-v1.json'
     Copy-Item -LiteralPath $demo -Destination (Join-Path $backendPackage 'warehouse-snapshot-v1.json')
+    $models = Join-Path $project 'configuration/vehicles/jungheinrich/models-v1.json'
+    Copy-Item -LiteralPath $models -Destination (Join-Path $backendPackage 'vehicle-models-reference-v1.json')
     Get-ChildItem -LiteralPath (Join-Path $backendPackage '_internal') -Filter 'vcruntime*.dll' -File |
         Copy-Item -Destination $package
 

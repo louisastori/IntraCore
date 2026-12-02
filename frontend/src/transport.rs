@@ -14,6 +14,7 @@ use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::layout::SiteLayout;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
 use crate::validation::ValidationReport;
+use crate::vehicle_catalog::{VehicleCatalog, VehicleProfile};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -81,6 +82,20 @@ impl WarehouseClient {
     pub async fn validate_site(&self, site_id: &str) -> Result<ValidationReport, String> {
         let url = self.sites_url(&[site_id, "validation"])?;
         send_json(self.http.get(url), "Le rapport géométrique est invalide.").await
+    }
+
+    pub async fn vehicle_models(&self) -> Result<VehicleCatalog, String> {
+        let url = self.api_url(&["vehicle-models"])?;
+        send_json(
+            self.http.get(url),
+            "Le catalogue des chariots est invalide.",
+        )
+        .await
+    }
+
+    pub async fn vehicle_model(&self, model_id: &str) -> Result<VehicleProfile, String> {
+        let url = self.api_url(&["vehicle-models", model_id])?;
+        send_json(self.http.get(url), "La fiche du chariot est invalide.").await
     }
 
     pub async fn save_layout(&self, plan: &SiteLayout) -> Result<SiteLayout, String> {
@@ -151,7 +166,14 @@ impl WarehouseClient {
     }
 
     fn sites_url(&self, segments: &[&str]) -> Result<reqwest::Url, String> {
-        let base = format!("http://{}/api/v1/sites", self.address);
+        let paths: Vec<_> = std::iter::once("sites")
+            .chain(segments.iter().copied())
+            .collect();
+        self.api_url(&paths)
+    }
+
+    fn api_url(&self, segments: &[&str]) -> Result<reqwest::Url, String> {
+        let base = format!("http://{}/api/v1", self.address);
         let mut url = reqwest::Url::parse(&base).map_err(|error| error.to_string())?;
         url.path_segments_mut()
             .map_err(|()| "Adresse du backend invalide.".to_owned())?

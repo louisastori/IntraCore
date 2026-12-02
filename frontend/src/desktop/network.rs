@@ -10,8 +10,10 @@ use crate::domain::WarehouseSnapshot;
 use crate::layout::SiteLayout;
 use crate::transport::{SiteCommand, WarehouseClient};
 use crate::validation::ValidationReport;
+use crate::vehicle_catalog::VehicleProfile;
 
 use super::aisle_editor::{AisleOperation, AisleRequest};
+use super::catalog_panel::{CatalogOperation, CatalogRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
 use super::validation_report::ValidationRequest;
@@ -46,6 +48,10 @@ pub enum BackendEvent {
         sequence: u64,
         result: Result<ValidationReport, String>,
     },
+    Catalog {
+        sequence: u64,
+        result: Result<Vec<VehicleProfile>, String>,
+    },
 }
 
 pub enum BackendCommand {
@@ -62,6 +68,7 @@ pub enum BackendCommand {
     Racks(RackRequest),
     Aisles(AisleRequest),
     ValidateSite(ValidationRequest),
+    LoadCatalog(CatalogRequest),
 }
 
 pub struct BackendMonitor {
@@ -198,6 +205,21 @@ async fn handle_commands(
                 sequence: request.sequence,
                 result: client.validate_site(&request.site_id).await,
             },
+            BackendCommand::LoadCatalog(request) => {
+                let result = match request.operation {
+                    CatalogOperation::List => client
+                        .vehicle_models()
+                        .await
+                        .map(|catalog| catalog.profiles),
+                    CatalogOperation::Model(id) => {
+                        client.vehicle_model(&id).await.map(|profile| vec![profile])
+                    }
+                };
+                BackendEvent::Catalog {
+                    sequence: request.sequence,
+                    result,
+                }
+            }
         };
         if !send(sender, context, event) {
             return;

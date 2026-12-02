@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from http import HTTPStatus
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -18,6 +19,7 @@ from intracore.racks import RackPattern
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
 from intracore.transport import SnapshotStore, snapshot_router
+from intracore.vehicle_catalog import CatalogFiles, catalog_router
 
 
 class HealthResponse(BaseModel):
@@ -88,7 +90,10 @@ def configure_sites(
 
 
 def create_app(
-    store: SnapshotStore | None = None, *, repository: SnapshotFile | None = None
+    store: SnapshotStore | None = None,
+    *,
+    repository: SnapshotFile | None = None,
+    vehicle_catalog: Path | None = None,
 ) -> FastAPI:
     state = store if store is not None else SnapshotStore()
 
@@ -103,6 +108,9 @@ def create_app(
     application.include_router(snapshot_router(state))
     if repository is not None:
         configure_sites(application, state, repository)
+        application.include_router(
+            catalog_router(CatalogFiles.local(repository.path, vehicle_catalog))
+        )
     return application
 
 
