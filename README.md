@@ -142,6 +142,8 @@ Le module `bidirectional_navigation` permet aux chariots 5 d’emprunter une voi
 
 Le module `lane_changing` repère le côté de prélèvement selon le sens de déplacement et calcule une trajectoire candidate entre les voies. Il utilise la largeur, la marge et la limite de braquage configurées. La simulation vérifiera ensuite l’emprise balayée et l’occupation de l’espace.
 
+Le module `swept_envelope` conserve un polygone convexe et des bornes par segment de poses. Il interpole la translation linéairement et utilise la rotation la plus courte. Un chemin courbe doit fournir les poses intermédiaires qui le décrivent.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
