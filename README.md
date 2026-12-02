@@ -146,6 +146,8 @@ Le module `swept_envelope` conserve un polygone convexe et des bornes par segmen
 
 Le module `collision_detection` compare les enveloppes des véhicules aux mêmes sous-pas, aux emprises fixes et aux limites du bâtiment. Un événement indique les identifiants impliqués. Les enveloppes conservatives peuvent signaler un contact potentiel à l’intérieur d’un sous-pas.
 
+Le module `traffic_reservations` conserve les engagements d’emprise dans des fenêtres simulées dont la borne de fin est exclue. Un conflit désigne les chariots qui occupent déjà la zone et laisse la réservation précédente intacte.
+
 ## Workflow OpenSpec
 
 Consulter la [feuille de route](ROADMAP.md) pour suivre les changements et les [règles du dépôt](AGENTS.md) pour le processus de revue. Chaque changement commence par une proposition OpenSpec et une validation humaine. L’implémentation suit le cycle TDD, puis les validations technique et fonctionnelle. L’accord de l’utilisateur précède l’archivage.
