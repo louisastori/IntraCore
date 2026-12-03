@@ -7,10 +7,17 @@ All functional changes follow the OpenSpec specification-driven development work
 1. Prepare the proposal, design, specifications, and tasks with `$openspec-propose`.
 2. Submit the artifacts for human review and wait for approval before starting implementation.
 3. Implement the approved tasks using `$openspec-apply-change` and test-driven development.
-4. Run the relevant tests, formatting checks, and static analysis. Review the code and run `openspec validate <change> --strict`.
+4. Run the relevant tests, formatting checks, and static analysis. Review the code and run `openspec validate <change> --strict` and `python -m scripts.openspec_hygiene`.
 5. Verify the behavior against the acceptance criteria.
 6. Obtain user approval before archiving with `$openspec-archive-change`. Archiving updates the baseline specifications.
 7. Commit the completed change in Git before moving to the next change.
+
+Workflow hygiene and scope exceptions:
+
+- Keep at most one functional change actively in implementation at a time.
+- Do not open a new change targeting the same capabilities under `openspec/specs/` as an already-active change; archive the prerequisite change first.
+- Archive a completed change once validated so `openspec/specs/` stays aligned with `main`, rather than letting 100%-complete changes accumulate unarchived.
+- Small non-functional technical fixes (such as CI/CD bugfixes, test-only regression fixes, or formatting/lint maintenance that do not alter documented behavior) do not require a new OpenSpec change; they still follow TDD, static analysis, and scoped commits.
 
 Before implementing a change:
 

@@ -93,3 +93,9 @@ jobs:
 
       - name: Validate OpenSpec
         run: npx --yes --package @fission-ai/openspec@2.2.0 openspec validate --all --strict
+
+      - name: Check OpenSpec hygiene
+        run: python3 -m scripts.openspec_hygiene
+
+      - name: Test OpenSpec hygiene script
+        run: python3 -m unittest scripts/tests/test_openspec_hygiene.py -v

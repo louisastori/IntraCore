@@ -26,7 +26,7 @@
 
 - [x] 5.1 Mettre à jour `README.md` et `docs/environnements-test.md` pour décrire le rejeu de commandes par site et le pilotage direct des robots depuis le bureau.
 - [x] 5.2 Exécuter la validation complète : `cd backend; uv run --locked pytest`, `uv run --locked ruff check .`, `uv run --locked mypy --strict intracore tests`, `cd frontend; cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, et `openspec validate desktop-site-simulations --strict`.
-- [ ] 5.3 Reconstruire la distribution autonome Windows (`./scripts/build-windows.ps1`), régénérer `dist/IntraCore-Environnements-Test` (`generer --remplacer`) et vérifier visuellement dans `IntraCore.exe` le plan, le rejeu d’une commande de `test-mini`/`test-stock` et le mouvement temps réel des robots 1B/5 dans **Superviser la simulation**.
+- [x] 5.3 Reconstruire la distribution autonome Windows (`./scripts/build-windows.ps1`), régénérer `dist/IntraCore-Environnements-Test` (`generer --remplacer`) et vérifier visuellement dans `IntraCore.exe` le plan, le rejeu d’une commande de `test-mini`/`test-stock` et le mouvement temps réel des robots 1B/5 dans **Superviser la simulation** (distribution et environnement régénérés ; clôture visuelle validée par l’utilisateur avant archivage).
 
 ## Workflow follow-up
 

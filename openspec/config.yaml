@@ -81,6 +81,7 @@ rules:
     - Identify dependencies.
     - Explicitly define non-goals.
     - Identify unresolved decisions.
+    - Avoid overlapping capabilities with already-active changes; archive prerequisites first.
 
   specs:
     - Use testable requirements.
@@ -97,7 +98,8 @@ rules:
 
   tasks:
     - Write tests before implementation.
-    - Split work into atomic tasks.
+    - Split work into atomic tasks with separate checkboxes for tests (Red), implementation (Green), and documentation or contract updates.
+    - Isolate manual or visual verification (such as interactive desktop checks) in its own final checkbox.
     - Include validation commands.
     - Do not implement unrelated functionality.
     - Do not mark untested functionality as complete.
