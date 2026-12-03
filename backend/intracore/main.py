@@ -16,6 +16,7 @@ from intracore.arm_kinematics import arm_kinematics_router
 from intracore.collision_detection import fixed_obstacles
 from intracore.digital_twin_routes import demo_router, twin_router
 from intracore.domain import SiteDefinition
+from intracore.guided_site import guided_site_router
 from intracore.layout import LayoutFiles, SiteLayout, layout_router
 from intracore.mobile_arm_coordination import mobile_arm_router
 from intracore.order_route_optimization import order_plan_router
@@ -88,6 +89,9 @@ def configure_sites(
         protect_plan_change(site, plan)
 
     application.include_router(site_router(state, repository, protect_site_change))
+    application.include_router(
+        guided_site_router(state, repository, layouts, racks, aisles)
+    )
     application.include_router(layout_router(state, layouts, protect_plan_change))
     application.include_router(
         rack_patterns_router(state, layouts, racks, protect_rack_change)

@@ -1,9 +1,10 @@
 """Plan métrique indépendant de l’instantané de flotte."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from enum import StrEnum
 from http import HTTPStatus
+from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -42,6 +43,36 @@ class LayoutElement(BaseModel):
             self.y_m + self.width_m, site.dimensions.width_m
         )
 
+    def contains(self, other: "LayoutElement") -> bool:
+        return (
+            not _exceeds(self.x_m, other.x_m)
+            and not _exceeds(self.y_m, other.y_m)
+            and not _exceeds(other.x_m + other.length_m, self.x_m + self.length_m)
+            and not _exceeds(other.y_m + other.width_m, self.y_m + self.width_m)
+        )
+
+    def conflicts_with(self, other: "LayoutElement") -> bool:
+        intersection_x = min(
+            self.x_m + self.length_m, other.x_m + other.length_m
+        ) - max(self.x_m, other.x_m)
+        intersection_y = min(self.y_m + self.width_m, other.y_m + other.width_m) - max(
+            self.y_m, other.y_m
+        )
+        wrapping_in_dispatch = (
+            self.kind == LayoutKind.DISPATCH
+            and other.kind == LayoutKind.WRAPPING
+            and self.contains(other)
+        ) or (
+            other.kind == LayoutKind.DISPATCH
+            and self.kind == LayoutKind.WRAPPING
+            and other.contains(self)
+        )
+        return (
+            intersection_x > BOUNDARY_TOLERANCE_M
+            and intersection_y > BOUNDARY_TOLERANCE_M
+            and not wrapping_in_dispatch
+        )
+
 
 class SiteLayout(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -59,6 +90,13 @@ class SiteLayout(BaseModel):
 
     def outside_site(self, site: SiteDefinition) -> LayoutElement | None:
         return next((zone for zone in self.elements if zone.outside_site(site)), None)
+
+    def conflicting_pairs(self) -> Iterator[tuple[LayoutElement, LayoutElement]]:
+        return (
+            (first, second)
+            for first, second in combinations(self.elements, 2)
+            if first.conflicts_with(second)
+        )
 
 
 def _exceeds(edge: float, limit: float) -> bool:
@@ -110,6 +148,13 @@ def layout_router(
             raise HTTPException(
                 HTTPStatus.UNPROCESSABLE_ENTITY,
                 f"La zone {zone.id} dépasse le périmètre du site.",
+            )
+        conflict = next(plan.conflicting_pairs(), None)
+        if conflict is not None:
+            first, second = conflict
+            raise HTTPException(
+                HTTPStatus.CONFLICT,
+                f"Les zones {first.id} et {second.id} se chevauchent.",
             )
         try:
             validate_change(site, plan)

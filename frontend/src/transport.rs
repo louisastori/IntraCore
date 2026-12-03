@@ -12,7 +12,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use crate::aisles::{AisleNetwork, AislePlan};
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
 use crate::fleet_telemetry::FleetTelemetry;
+use crate::guided_site::{GuidedSitePreview, GuidedSiteRequest, GuidedSiteResult};
 use crate::layout::SiteLayout;
+use crate::orders::SiteOrders;
 use crate::racks::{RackParameters, RackPattern, SiteRacks};
 use crate::twin_replay::TwinReplay;
 use crate::validation::ValidationReport;
@@ -76,6 +78,30 @@ impl WarehouseClient {
         .await
     }
 
+    pub async fn preview_site(
+        &self,
+        site: &GuidedSiteRequest,
+    ) -> Result<GuidedSitePreview, String> {
+        let url = self.sites_url(&["guided", "preview"])?;
+        send_json(
+            self.http.post(url).json(site),
+            "Vérifie le nom et les dimensions.",
+        )
+        .await
+    }
+
+    pub async fn create_guided_site(
+        &self,
+        site: &GuidedSiteRequest,
+    ) -> Result<GuidedSiteResult, String> {
+        let url = self.sites_url(&["guided"])?;
+        send_json(
+            self.http.post(url).json(site),
+            "Vérifie le nom et les dimensions.",
+        )
+        .await
+    }
+
     pub async fn fetch_layout(&self, site_id: &str) -> Result<SiteLayout, String> {
         let url = self.sites_url(&[site_id, "layout"])?;
         send_json(self.http.get(url), "Le plan du site est invalide.").await
@@ -91,9 +117,76 @@ impl WarehouseClient {
         send_json(self.http.get(url), "La télémétrie de flotte est invalide.").await
     }
 
+    pub async fn start_autopilot(
+        &self,
+        site_id: &str,
+        step_ms: u32,
+    ) -> Result<FleetTelemetry, String> {
+        let url = self.sites_url(&[site_id, "simulation", "autopilot", "start"])?;
+        send_json(
+            self.http
+                .post(url)
+                .json(&serde_json::json!({ "step_ms": step_ms })),
+            "Impossible de démarrer la simulation des robots.",
+        )
+        .await
+    }
+
+    pub async fn step_autopilot(
+        &self,
+        site_id: &str,
+        session_id: &str,
+    ) -> Result<FleetTelemetry, String> {
+        let url = self.sites_url(&[site_id, "simulation", "autopilot", "step"])?;
+        send_json(
+            self.http
+                .post(url)
+                .json(&serde_json::json!({ "session_id": session_id })),
+            "Impossible de faire avancer la simulation.",
+        )
+        .await
+    }
+
+    pub async fn stop_simulation(&self, site_id: &str, session_id: &str) -> Result<(), String> {
+        let mut url = self.sites_url(&[site_id, "simulation"])?;
+        url.query_pairs_mut().append_pair("session_id", session_id);
+        let response = self
+            .http
+            .delete(url)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        Err(response_error(response, "Impossible d’arrêter la simulation.").await)
+    }
+
     pub async fn simulate_demo(&self) -> Result<TwinReplay, String> {
         let url = self.api_url(&["simulation-demo"])?;
         send_json(self.http.get(url), "Le rapport de simulation est invalide.").await
+    }
+
+    pub async fn fetch_orders(&self, site_id: &str) -> Result<SiteOrders, String> {
+        let url = self.sites_url(&[site_id, "orders"])?;
+        send_json(
+            self.http.get(url),
+            "La liste des commandes du site est invalide.",
+        )
+        .await
+    }
+
+    pub async fn simulate_site_order(
+        &self,
+        site_id: &str,
+        order_id: &str,
+    ) -> Result<TwinReplay, String> {
+        let url = self.sites_url(&[site_id, "orders", order_id, "simulation", "default"])?;
+        send_json(
+            self.http.post(url).timeout(Duration::from_secs(15)),
+            "Le rapport de simulation est invalide.",
+        )
+        .await
     }
 
     pub async fn vehicle_models(&self) -> Result<VehicleCatalog, String> {

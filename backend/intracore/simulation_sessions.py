@@ -25,6 +25,7 @@ from intracore.simulation_clock import (
     StepMilliseconds,
     TickNumber,
 )
+from intracore.simulation_defaults import default_fleet_profiles, patrol_commands
 from intracore.site_management import require_site
 from intracore.transport import SnapshotStore
 from intracore.vehicle_kinematics import MotionCommand, VehicleKinematics
@@ -44,6 +45,18 @@ class SimulationStep(BaseModel):
     session_id: Identifier
     expected_tick: TickNumber
     commands: dict[Identifier, MotionCommand]
+
+
+class StartAutopilot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_ms: StepMilliseconds = 250
+
+
+class StepAutopilot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: Identifier
 
 
 class SimulationStatus(BaseModel):
@@ -68,10 +81,24 @@ class _Session:
     traffic: TrafficController | None
     telemetry: TrafficTelemetry
     moving: set[str] = field(default_factory=set)
+    directions: dict[str, float] = field(default_factory=dict)
 
     def status(self) -> SimulationStatus:
         return SimulationStatus(
             session_id=self.id, step_ms=self.engine.clock.step_ms, frame=self.frame
+        )
+
+    def supervision(self, site_id: str) -> FleetSupervision:
+        telemetry = self.telemetry
+        return FleetSupervision(
+            site_id=site_id,
+            session_id=self.id,
+            frame=self.frame,
+            traffic_enabled=self.traffic is not None,
+            reservations=telemetry.reservations,
+            paths=telemetry.paths,
+            alerts=telemetry.alerts,
+            radii_m=telemetry.radii_m,
         )
 
 
@@ -134,17 +161,75 @@ def simulation_router(
         session = sessions.active.get(site.id)
         if session is None:
             return FleetSupervision(site_id=site.id)
-        telemetry = session.telemetry
-        return FleetSupervision(
-            site_id=site.id,
-            session_id=session.id,
-            frame=session.frame,
-            traffic_enabled=session.traffic is not None,
-            reservations=telemetry.reservations,
-            paths=telemetry.paths,
-            alerts=telemetry.alerts,
-            radii_m=telemetry.radii_m,
+        return session.supervision(site.id)
+
+    @router.post("/autopilot/start", status_code=HTTPStatus.CREATED)
+    async def start_autopilot(
+        site_id: str, request: StartAutopilot | None = None
+    ) -> FleetSupervision:
+        site = require_site(store, site_id)
+        if site.id in sessions.active:
+            raise HTTPException(
+                HTTPStatus.CONFLICT, "Une simulation est déjà ouverte pour ce site."
+            )
+        vehicles = tuple(
+            vehicle
+            for vehicle in store.current()[1].vehicles
+            if vehicle.site_id == site.id
         )
+        if not vehicles:
+            raise HTTPException(
+                HTTPStatus.CONFLICT,
+                "Aucun véhicule n’est présent sur ce site pour démarrer la simulation.",
+            )
+        step_ms = request.step_ms if request is not None else 250
+        profiles = default_fleet_profiles(vehicles)
+        snapshot = WarehouseSnapshot(
+            schema_version="1", sites=(site,), vehicles=vehicles
+        )
+        engine = SimulationEngine(SimulationClock(step_ms=step_ms), profiles)
+        try:
+            frame = engine.initial(snapshot)
+            traffic = TrafficController(site, obstacles(site), profiles)
+        except ValueError as error:
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from error
+        telemetry = TrafficTelemetry(radii_m=traffic.radii_m)
+        session = _Session(uuid4().hex, engine, frame, traffic, telemetry)
+        sessions.active[site.id] = session
+        return session.supervision(site.id)
+
+    @router.post("/autopilot/step")
+    async def step_autopilot(site_id: str, request: StepAutopilot) -> FleetSupervision:
+        site = require_site(store, site_id)
+        session = sessions.require(site.id)
+        if request.session_id != session.id or session.traffic is None:
+            raise HTTPException(
+                HTTPStatus.CONFLICT, "La session contrôlée a changé ou est inactive."
+            )
+        blocked_ids = {
+            path.vehicle_id for path in session.telemetry.paths if not path.accepted
+        }
+        commands = patrol_commands(
+            site,
+            session.frame.snapshot.vehicles,
+            session.directions,
+            blocked_ids,
+        )
+        try:
+            updated, session.telemetry = session.traffic.advance(
+                session.engine, session.frame, commands
+            )
+        except ValueError as error:
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from error
+        session.moving = {
+            current.id
+            for old, current in zip(
+                session.frame.snapshot.vehicles, updated.snapshot.vehicles, strict=True
+            )
+            if old.pose != current.pose
+        }
+        session.frame = updated
+        return session.supervision(site.id)
 
     @router.post("", status_code=HTTPStatus.CREATED)
     async def start(site_id: str, request: StartSimulation) -> SimulationStatus:

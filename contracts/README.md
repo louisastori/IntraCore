@@ -1,5 +1,15 @@
 # Contrats de données IntraCore
 
+## Création guidée d’un site
+
+`POST /api/v1/sites/guided/preview` reçoit le `name`, les `dimensions` et
+`template` (`warehouse` ou `blank)). Le client fournit une `creation_key`
+stable pour ce formulaire. La réponse contient `site`, `layout`, `racks` et
+`aisles`. `POST /api/v1/sites/guided` confirme le même formulaire et renvoie
+`site_id` et `snapshot`. Réutiliser la clé lors d’un réessai de confirmation
+pour récupérer l’identité du même site. Le plan est enregistré avant la
+publication du site.
+
 ## Catalogue des articles v1
 
 `GET /api/v1/products` liste les références. Les routes
@@ -96,7 +106,10 @@ au N0 ou inaccessibles et le placement stable. Les quantités restent intactes.
 
 `GET /api/v1/simulation-demo` fournit un rapport rejouable déterministe sur un
 entrepôt fictif. `POST /api/v1/sites/{site_id}/orders/{order_id}/simulation`
-essaie le scénario avec un site et une commande enregistrés. Le rapport contient
+essaie le scénario avec un site et une commande enregistrés. `POST /api/v1/sites/{site_id}/orders/{order_id}/simulation/default`
+dérive automatiquement des paramètres de simulation déterministes depuis le plan,
+les allées et le stock du site (y compris l’affectation en réserve des palettes en
+réception nécessaires) sans modifier les fichiers persistés. Le rapport contient
 le plan, les allées, les travées, l’occupation initiale, les événements
 horodatés en millisecondes, la disposition de chargement projetée et les
 statistiques des opérations réalisées. L’objet `blocked` indique l’étape
@@ -211,3 +224,5 @@ Les routes de session partent de `/api/v1/sites/{site_id}/simulation`. `POST` re
 L’ouverture peut fournir `traffic_enabled: true` avec un profil par véhicule du site. Le moteur vérifie l’emprise des mouvements avant de publier le pas et expose les motifs d’attente. Les emprises fixes sont chargées lors de l’ouverture. Une demande bloquée conserve la pose précédente et fait avancer le temps simulé.
 
 `GET /supervision` sous la route de session renvoie `schema_version`, `site_id`, la session éventuelle, `traffic_enabled`, `frame`, `reservations`, `paths`, `alerts` et `radii_m`. Les réservations représentent les emprises de la dernière décision. Une réponse avec `frame: null` indique l’absence de session.
+
+`POST /autopilot/start` (corps facultatif `{"step_ms": 250}`) ouvre une session de trafic contrôlée (`traffic_enabled: true`) avec des profils cinématiques provisoires de simulation pour les chariots du site et renvoie `FleetSupervision` (HTTP `409` si une session est déjà active ou si le site n’a aucun véhicule). `POST /autopilot/step` reçoit `{"session_id": "..."}`, calcule un pas de patrouille simulée soumis au contrôleur de trafic et renvoie la nouvelle `FleetSupervision`. La fermeture utilise `DELETE /api/v1/sites/{site_id}/simulation?session_id=...`.

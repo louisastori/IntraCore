@@ -6,12 +6,14 @@ use eframe::egui::{
 use crate::aisles::{AisleKind, AisleNetwork};
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
 use crate::fleet_telemetry::FleetTelemetry;
+use crate::guided_site::GuidedSitePreview;
 use crate::layout::{LayoutKind, SiteLayout};
 use crate::racks::RackPattern;
 
 use super::catalog_panel::CatalogOperation;
 use super::editor::SiteEditor;
-use super::supervision_monitor::SupervisionMonitor;
+use super::plan_canvas::PlanProjection;
+use super::supervision_monitor::{SupervisionAction, SupervisionMonitor};
 use super::{ConnectionStatus, DesktopState, Source};
 
 const BACKGROUND: Color32 = Color32::from_rgb(11, 19, 38);
@@ -63,6 +65,7 @@ pub enum PlanAction {
     ValidateSite(String),
     OpenCatalog(CatalogOperation),
     ToggleSupervision,
+    Supervision(SupervisionAction),
     SimulateDemo,
 }
 
@@ -98,7 +101,13 @@ pub fn show(
         });
     egui::CentralPanel::default()
         .frame(panel(BACKGROUND))
-        .show(ui, |ui| supervision(ui, state, connection, &layout));
+        .show(ui, |ui| {
+            if let Some(action) = supervision(ui, state, connection, &layout)
+                && site_to_open.is_none()
+            {
+                site_to_open = Some(action);
+            }
+        });
     site_to_open
 }
 
@@ -330,7 +339,7 @@ fn supervision(
     state: &mut DesktopState,
     connection: ConnectionStatus,
     layout: &LayoutView<'_>,
-) {
+) -> Option<PlanAction> {
     let Some(site) = state.site() else {
         ui.heading("Plan d’entrepôt");
         let message = if state.snapshot().is_some() {
@@ -339,7 +348,7 @@ fn supervision(
             "En attente d’un état du backend."
         };
         ui.label(RichText::new(message).color(MUTED));
-        return;
+        return None;
     };
 
     let report = layout.supervisor.report(&site.id);
@@ -390,11 +399,15 @@ fn supervision(
             ui.label(RichText::new("Dernier état reçu").color(MUTED));
         }
     });
+    let mut supervision_action = None;
     if layout.supervisor.enabled() {
+        let connected = matches!(connection, ConnectionStatus::Available);
+        let busy = layout.supervisor.busy();
         ui.horizontal_wrapped(|ui| {
             if let Some(error) = &layout.supervisor.error {
                 ui.colored_label(AMBER, error);
-            } else if let Some(frame) = live {
+            }
+            if let Some(frame) = live {
                 ui.label(format!(
                     "Pas {} · {:.3} s",
                     frame.tick,
@@ -408,8 +421,49 @@ fn supervision(
                 } else {
                     ui.label("Session cinématique");
                 }
+                ui.separator();
+                if layout.supervisor.is_owned_session(&site.id) {
+                    let toggle_label = if layout.supervisor.playing() {
+                        "Pause"
+                    } else {
+                        "Lecture"
+                    };
+                    if ui
+                        .add_enabled(connected, egui::Button::new(toggle_label))
+                        .clicked()
+                    {
+                        supervision_action =
+                            Some(PlanAction::Supervision(SupervisionAction::TogglePlay));
+                    }
+                    if ui
+                        .add_enabled(connected && !busy, egui::Button::new("Pas suivant"))
+                        .clicked()
+                    {
+                        supervision_action =
+                            Some(PlanAction::Supervision(SupervisionAction::StepOnce));
+                    }
+                } else if layout.supervisor.has_external_session(&site.id) {
+                    ui.label(RichText::new("Session externe (observation)").color(MUTED));
+                }
+                if ui
+                    .add_enabled(connected && !busy, egui::Button::new("Arrêter la session"))
+                    .clicked()
+                {
+                    supervision_action =
+                        Some(PlanAction::Supervision(SupervisionAction::StopSession));
+                }
             } else if report.is_some() {
                 ui.label("Aucune simulation ouverte pour ce site.");
+                if ui
+                    .add_enabled(
+                        connected && !busy && !vehicles.is_empty(),
+                        egui::Button::new("Démarrer les robots"),
+                    )
+                    .clicked()
+                {
+                    supervision_action =
+                        Some(PlanAction::Supervision(SupervisionAction::StartAutopilot));
+                }
             } else {
                 ui.label("Chargement de la supervision…");
             }
@@ -417,16 +471,42 @@ fn supervision(
     }
     ui.add_space(9.0);
 
+    let size = Vec2::new(ui.available_width(), ui.available_height());
     let selected = show_map(
         ui,
         site,
         vehicles.into_iter(),
         state.vehicle_id.as_deref(),
         layout,
+        size,
     );
     if let Some(id) = selected {
         state.select_vehicle(&id);
     }
+    supervision_action
+}
+
+pub(super) fn guided_preview(ui: &mut Ui, preview: &GuidedSitePreview) {
+    let supervisor = SupervisionMonitor::default();
+    let size = Vec2::new(ui.available_width(), 240.0);
+    show_map(
+        ui,
+        &preview.site,
+        std::iter::empty(),
+        None,
+        &LayoutView {
+            plan: Some(&preview.layout),
+            editing: false,
+            loading: false,
+            error: None,
+            racks: &preview.racks,
+            preview: None,
+            configuration_busy: false,
+            aisles: Some(&preview.aisles),
+            supervisor: &supervisor,
+        },
+        size,
+    );
 }
 
 fn show_map<'a>(
@@ -435,11 +515,9 @@ fn show_map<'a>(
     vehicles: impl Iterator<Item = &'a VehicleState>,
     selected_vehicle: Option<&str>,
     layout: &LayoutView<'_>,
+    size: Vec2,
 ) -> Option<String> {
-    let available = Vec2::new(
-        ui.available_width().max(1.0),
-        ui.available_height().max(1.0),
-    );
+    let available = size.max(Vec2::splat(1.0));
     let (rect, _) = ui.allocate_exact_size(available, Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, Color32::from_rgb(7, 14, 27));
@@ -447,13 +525,8 @@ fn show_map<'a>(
     if space.width() <= 1.0 || space.height() <= 1.0 {
         return None;
     }
-    let ratio = site.dimensions.length_m / site.dimensions.width_m;
-    let size = if ratio >= f64::from(space.width() / space.height()) {
-        Vec2::new(space.width(), (f64::from(space.width()) / ratio) as f32)
-    } else {
-        Vec2::new((f64::from(space.height()) * ratio) as f32, space.height())
-    };
-    let plan = Rect::from_center_size(space.center(), size);
+    let projection = PlanProjection::new(space, site.dimensions.length_m, site.dimensions.width_m)?;
+    let plan = projection.bounds;
     painter.rect_filled(plan, 0.0, BACKGROUND);
     for index in 1..10 {
         let fraction = index as f32 / 10.0;
@@ -463,20 +536,7 @@ fn show_map<'a>(
         painter.hline(plan.x_range(), y, Stroke::new(1.0, SURFACE));
     }
     painter.rect_stroke(plan, 0.0, Stroke::new(1.0, EDGE), StrokeKind::Inside);
-    painter.text(
-        plan.left_bottom() + Vec2::new(0.0, 7.0),
-        Align2::LEFT_TOP,
-        "0,0",
-        FontId::monospace(11.0),
-        MUTED,
-    );
-
-    let project = |x: f64, y: f64| {
-        Pos2::new(
-            plan.left() + plan.width() * (x / site.dimensions.length_m) as f32,
-            plan.bottom() - plan.height() * (y / site.dimensions.width_m) as f32,
-        )
-    };
+    let project = |x: f64, y: f64| projection.screen([x, y]);
     let metric_rect =
         |left, bottom, right, top| Rect::from_min_max(project(left, top), project(right, bottom));
     let plan_painter = painter.with_clip_rect(plan);

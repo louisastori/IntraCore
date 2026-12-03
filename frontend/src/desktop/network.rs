@@ -8,7 +8,9 @@ use tokio::sync::{mpsc as async_mpsc, oneshot};
 use crate::aisles::AisleNetwork;
 use crate::domain::WarehouseSnapshot;
 use crate::fleet_telemetry::FleetTelemetry;
+use crate::guided_site::{GuidedSitePreview, GuidedSiteRequest};
 use crate::layout::SiteLayout;
+use crate::orders::SiteOrders;
 use crate::transport::{SiteCommand, WarehouseClient};
 use crate::twin_replay::TwinReplay;
 use crate::validation::ValidationReport;
@@ -18,7 +20,8 @@ use super::aisle_editor::{AisleOperation, AisleRequest};
 use super::catalog_panel::{CatalogOperation, CatalogRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
-use super::supervision_monitor::SupervisionRequest;
+use super::supervision_monitor::{SupervisionOperation, SupervisionRequest};
+use super::twin_panel::{TwinOrdersRequest, TwinSimulationRequest, TwinTarget};
 use super::validation_report::ValidationRequest;
 
 pub enum BackendEvent {
@@ -30,6 +33,10 @@ pub enum BackendEvent {
         created: bool,
     },
     SiteSaveFailed(String),
+    SitePreview {
+        key: String,
+        result: Result<Box<GuidedSitePreview>, String>,
+    },
     LayoutLoaded {
         sequence: u64,
         edit: bool,
@@ -57,13 +64,23 @@ pub enum BackendEvent {
     },
     Supervision {
         sequence: u64,
-        result: Result<FleetTelemetry, String>,
+        operation: SupervisionOperation,
+        result: Result<Option<FleetTelemetry>, String>,
     },
-    Twin(Result<Box<TwinReplay>, String>),
+    TwinOrders {
+        sequence: u64,
+        result: Result<SiteOrders, String>,
+    },
+    Twin {
+        sequence: u64,
+        result: Result<Box<TwinReplay>, String>,
+    },
 }
 
 pub enum BackendCommand {
     SaveSite(SiteCommand),
+    PreviewSite(GuidedSiteRequest),
+    CreateGuidedSite(GuidedSiteRequest),
     LoadLayout {
         sequence: u64,
         id: String,
@@ -78,7 +95,8 @@ pub enum BackendCommand {
     ValidateSite(ValidationRequest),
     LoadCatalog(CatalogRequest),
     LoadSupervision(SupervisionRequest),
-    SimulateDemo,
+    LoadTwinOrders(TwinOrdersRequest),
+    SimulateOrder(TwinSimulationRequest),
 }
 
 pub struct BackendMonitor {
@@ -184,6 +202,23 @@ async fn handle_commands(
                     Err(error) => BackendEvent::SiteSaveFailed(error),
                 }
             }
+            BackendCommand::PreviewSite(request) => {
+                let result = client.preview_site(&request).await.map(Box::new);
+                BackendEvent::SitePreview {
+                    key: request.creation_key,
+                    result,
+                }
+            }
+            BackendCommand::CreateGuidedSite(request) => {
+                match client.create_guided_site(&request).await {
+                    Ok(result) => BackendEvent::SiteSaved {
+                        snapshot: result.snapshot,
+                        id: result.site_id,
+                        created: true,
+                    },
+                    Err(error) => BackendEvent::SiteSaveFailed(error),
+                }
+            }
             BackendCommand::LoadLayout { sequence, id, edit } => BackendEvent::LayoutLoaded {
                 result: client.fetch_layout(&id).await,
                 sequence,
@@ -215,12 +250,46 @@ async fn handle_commands(
                 sequence: request.sequence,
                 result: client.validate_site(&request.site_id).await,
             },
-            BackendCommand::LoadSupervision(request) => BackendEvent::Supervision {
+            BackendCommand::LoadSupervision(request) => {
+                let operation = request.operation;
+                let result = match &operation {
+                    SupervisionOperation::Poll => {
+                        client.fetch_supervision(&request.site_id).await.map(Some)
+                    }
+                    SupervisionOperation::StartAutopilot => client
+                        .start_autopilot(&request.site_id, 250)
+                        .await
+                        .map(Some),
+                    SupervisionOperation::StepAutopilot(session_id) => client
+                        .step_autopilot(&request.site_id, session_id)
+                        .await
+                        .map(Some),
+                    SupervisionOperation::StopSession(session_id) => client
+                        .stop_simulation(&request.site_id, session_id)
+                        .await
+                        .map(|()| None),
+                };
+                BackendEvent::Supervision {
+                    sequence: request.sequence,
+                    operation,
+                    result,
+                }
+            }
+            BackendCommand::LoadTwinOrders(request) => BackendEvent::TwinOrders {
                 sequence: request.sequence,
-                result: client.fetch_supervision(&request.site_id).await,
+                result: client.fetch_orders(&request.site_id).await,
             },
-            BackendCommand::SimulateDemo => {
-                BackendEvent::Twin(client.simulate_demo().await.map(Box::new))
+            BackendCommand::SimulateOrder(request) => {
+                let result = match request.target {
+                    TwinTarget::Demo => client.simulate_demo().await,
+                    TwinTarget::SiteOrder { site_id, order_id } => {
+                        client.simulate_site_order(&site_id, &order_id).await
+                    }
+                };
+                BackendEvent::Twin {
+                    sequence: request.sequence,
+                    result: result.map(Box::new),
+                }
             }
             BackendCommand::LoadCatalog(request) => {
                 let result = match request.operation {

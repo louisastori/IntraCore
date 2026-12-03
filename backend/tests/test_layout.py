@@ -58,3 +58,29 @@ def test_site_resize_cannot_cut_a_saved_zone(tmp_path: Path) -> None:
         response = client.put("/api/v1/sites/site-demo", json=resized)
         assert response.status_code == HTTPStatus.CONFLICT
         assert client.get("/api/v1/sites").json()[0] == site
+
+
+def test_save_rejects_overlaps_and_accepts_touching_and_contained_wrapping(
+    tmp_path: Path,
+) -> None:
+    repository = SnapshotFile(tmp_path / "state.json", EXAMPLE)
+    dispatch = {**ZONE, "id": "expedition", "kind": "dispatch", "x_m": 7.0}
+    wrapping = {
+        **ZONE,
+        "id": "filmage",
+        "kind": "wrapping",
+        "x_m": 8.0,
+        "y_m": 4.0,
+        "length_m": 1.0,
+        "width_m": 1.0,
+    }
+    valid = {**LAYOUT, "elements": [ZONE, dispatch, wrapping]}
+    with TestClient(create_app(repository=repository)) as client:
+        assert client.put(LAYOUT_ROUTE, json=valid).json() == valid
+        for elements in (
+            [ZONE, {**dispatch, "x_m": 6.0}],
+            [ZONE, dispatch, {**wrapping, "x_m": 11.5}],
+        ):
+            response = client.put(LAYOUT_ROUTE, json={**LAYOUT, "elements": elements})
+            assert response.status_code == HTTPStatus.CONFLICT
+            assert client.get(LAYOUT_ROUTE).json() == valid

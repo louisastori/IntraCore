@@ -14,6 +14,7 @@ from intracore.layout import LayoutFiles
 from intracore.rack_storage import stock_errors
 from intracore.racks import RackPattern
 from intracore.robotic_picking import Picking
+from intracore.simulation_defaults import default_twin_parameters
 from intracore.site_management import require_site
 
 
@@ -35,10 +36,7 @@ def twin_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sites/{site_id}/orders/{order_id}/simulation")
 
-    @router.post("")
-    async def simulate(
-        site_id: str, order_id: Identifier, request: TwinParameters
-    ) -> TwinReplay:
+    def build_scenario(site_id: str, order_id: Identifier) -> TwinScenario:
         site = require_site(picking.store, site_id)
         with stock_errors():
             saved = picking.orders.read(site.id)
@@ -47,7 +45,7 @@ def twin_router(
             )
             if order is None:
                 raise HTTPException(HTTPStatus.NOT_FOUND, "Commande introuvable.")
-            scenario = TwinScenario(
+            return TwinScenario(
                 site=site,
                 layout=layouts.read(site),
                 patterns=racks(site),
@@ -58,8 +56,23 @@ def twin_router(
                 },
                 order=order,
             )
+
+    @router.post("")
+    async def simulate(
+        site_id: str, order_id: Identifier, request: TwinParameters
+    ) -> TwinReplay:
+        scenario = build_scenario(site_id, order_id)
         try:
             return await asyncio.to_thread(run_twin, scenario, request)
+        except (ValueError, OverflowError) as error:
+            raise HTTPException(HTTPStatus.CONFLICT, str(error)) from error
+
+    @router.post("/default")
+    async def simulate_default(site_id: str, order_id: Identifier) -> TwinReplay:
+        scenario = build_scenario(site_id, order_id)
+        try:
+            parameters = default_twin_parameters(scenario)
+            return await asyncio.to_thread(run_twin, scenario, parameters)
         except (ValueError, OverflowError) as error:
             raise HTTPException(HTTPStatus.CONFLICT, str(error)) from error
 

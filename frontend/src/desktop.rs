@@ -5,6 +5,7 @@ mod form;
 mod launcher;
 mod layout_editor;
 mod network;
+mod plan_canvas;
 mod rack_editor;
 mod supervision_monitor;
 mod twin_panel;
@@ -18,13 +19,13 @@ use crate::domain::{SiteDefinition, VehicleState, WarehouseSnapshot};
 use crate::layout::SiteLayout;
 use aisle_editor::{AisleOperation, AisleRequest, AisleWorkspace};
 use catalog_panel::CatalogWorkspace;
-use editor::SiteEditor;
+use editor::{SiteEditAction, SiteEditor};
 use launcher::ManagedBackend;
 use layout_editor::{LayoutAction, LayoutEditor};
 use network::{BackendCommand, BackendEvent, BackendMonitor};
 use rack_editor::{RackOperation, RackRequest, RackWorkspace};
-use supervision_monitor::SupervisionMonitor;
-use twin_panel::TwinPanel;
+use supervision_monitor::{SupervisionMonitor, SupervisionRequest};
+use twin_panel::{TwinOrdersRequest, TwinPanel, TwinSimulationRequest};
 use validation_report::ValidationWorkspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,16 +206,59 @@ impl Workspace {
         }
     }
 
-    fn request_twin(&mut self) {
-        if self.twin.begin()
-            && self
-                .monitor
-                .commands
-                .send(BackendCommand::SimulateDemo)
-                .is_err()
+    fn send_supervision_request(&mut self, request: SupervisionRequest) {
+        let sequence = request.sequence;
+        let operation = request.operation.clone();
+        if self
+            .monitor
+            .commands
+            .send(BackendCommand::LoadSupervision(request))
+            .is_err()
+        {
+            self.supervision.receive(
+                sequence,
+                &operation,
+                Err("Le backend est indisponible.".into()),
+            );
+        }
+    }
+
+    fn send_twin_orders(&mut self, request: TwinOrdersRequest) {
+        let sequence = request.sequence;
+        if self
+            .monitor
+            .commands
+            .send(BackendCommand::LoadTwinOrders(request))
+            .is_err()
         {
             self.twin
-                .receive(Err("Le backend est indisponible.".into()));
+                .receive_orders(sequence, Err("Le backend est indisponible.".into()));
+        }
+    }
+
+    fn send_twin_simulation(&mut self, request: TwinSimulationRequest) {
+        let sequence = request.sequence;
+        if self
+            .monitor
+            .commands
+            .send(BackendCommand::SimulateOrder(request))
+            .is_err()
+        {
+            self.twin
+                .receive_simulation(sequence, Err("Le backend est indisponible.".into()));
+        }
+    }
+
+    fn open_twin(&mut self) {
+        let site_id = (self.state.source() == Source::Backend)
+            .then(|| self.state.site().map(|site| site.id.clone()))
+            .flatten();
+        let (orders_req, sim_req) = self.twin.open(site_id.as_deref());
+        if let Some(request) = orders_req {
+            self.send_twin_orders(request);
+        }
+        if let Some(request) = sim_req {
+            self.send_twin_simulation(request);
         }
     }
 
@@ -237,6 +281,12 @@ impl Workspace {
         let id = self.state.site().map(|site| site.id.clone());
         self.validation.select_site(id.as_deref());
         self.supervision.select_site(id.as_deref());
+        let backend_site = (self.state.source() == Source::Backend)
+            .then_some(id.as_deref())
+            .flatten();
+        if let Some(request) = self.twin.select_site(backend_site) {
+            self.send_twin_orders(request);
+        }
         if self.racks.select_site(id.as_deref()) {
             self.aisles.select_site(id.as_deref());
             self.layout_sequence += 1;
@@ -292,6 +342,11 @@ impl eframe::App for Workspace {
                         editor.show_failure(error);
                     }
                 }
+                BackendEvent::SitePreview { key, result } => {
+                    if let Some(editor) = &mut self.editor {
+                        editor.show_preview(&key, result);
+                    }
+                }
                 BackendEvent::LayoutLoaded {
                     sequence,
                     edit,
@@ -338,17 +393,26 @@ impl eframe::App for Workspace {
                 BackendEvent::Catalog { sequence, result } => {
                     self.catalog.receive(sequence, result)
                 }
-                BackendEvent::Supervision { sequence, result } => {
-                    self.supervision.receive(sequence, result)
+                BackendEvent::Supervision {
+                    sequence,
+                    operation,
+                    result,
+                } => self.supervision.receive(sequence, &operation, result),
+                BackendEvent::TwinOrders { sequence, result } => {
+                    if let Some(request) = self.twin.receive_orders(sequence, result) {
+                        self.send_twin_simulation(request);
+                    }
                 }
-                BackendEvent::Twin(result) => self.twin.receive(result),
+                BackendEvent::Twin { sequence, result } => {
+                    self.twin.receive_simulation(sequence, result)
+                }
                 BackendEvent::LayoutLoaded { .. } | BackendEvent::LayoutSaved { .. } => {}
             }
         }
         self.synchronize_site();
 
-        if let Some(editor) = &mut self.layout_editor {
-            match editor.show(ui.ctx()) {
+        if let (Some(editor), Some(site)) = (&mut self.layout_editor, self.state.site()) {
+            match editor.show(ui.ctx(), site, self.aisles.rendered()) {
                 Some(LayoutAction::Save(plan)) => {
                     self.layout_sequence += 1;
                     if self
@@ -443,38 +507,36 @@ impl eframe::App for Workspace {
                 }
             }
             Some(view::PlanAction::ToggleSupervision) => self.supervision.toggle(),
-            Some(view::PlanAction::SimulateDemo) => self.request_twin(),
+            Some(view::PlanAction::Supervision(action)) => {
+                if let Some(request) = self.supervision.apply(action) {
+                    self.send_supervision_request(request);
+                }
+            }
+            Some(view::PlanAction::SimulateDemo) => self.open_twin(),
             None => {}
         }
         if self.supervision.enabled() {
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(200));
+                .request_repaint_after(std::time::Duration::from_millis(120));
             if matches!(self.connection, ConnectionStatus::Available)
                 && let Some(request) = self.supervision.poll()
             {
-                let sequence = request.sequence;
-                if self
-                    .monitor
-                    .commands
-                    .send(BackendCommand::LoadSupervision(request))
-                    .is_err()
-                {
-                    self.supervision
-                        .receive(sequence, Err("Le backend est indisponible.".into()));
-                }
+                self.send_supervision_request(request);
             }
         }
         self.validation.show(ui.ctx());
         self.catalog.show(ui.ctx());
-        self.twin.show(ui.ctx());
+        if let Some(request) = self.twin.show(ui.ctx()) {
+            self.send_twin_simulation(request);
+        }
         if let Some(editor) = &mut self.editor {
-            let command = editor.show(ui.ctx());
+            let command = editor.show(ui.ctx()).map(|action| match action {
+                SiteEditAction::Save(site) => BackendCommand::SaveSite(site),
+                SiteEditAction::Preview(request) => BackendCommand::PreviewSite(request),
+                SiteEditAction::Create(request) => BackendCommand::CreateGuidedSite(request),
+            });
             if let Some(command) = command
-                && self
-                    .monitor
-                    .commands
-                    .send(BackendCommand::SaveSite(command))
-                    .is_err()
+                && self.monitor.commands.send(command).is_err()
             {
                 editor.show_failure("Le backend est indisponible.".to_owned());
             }

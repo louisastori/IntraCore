@@ -6,7 +6,7 @@ IntraCore simule des entrepôts multisites, les déplacements des chariots et la
 
 Sur Windows x64, extraire `IntraCore-Windows-x64.zip` et ouvrir **IntraCore.exe** à la racine du dossier extrait. Le backend embarqué démarre avec la fenêtre. Une fois **Backend connecté** affiché, choisir **Simuler une commande** dans le panneau **Sites**.
 
-Le scénario fictif déroule la réception, le stockage, le réapprovisionnement N0, le prélèvement, le filmage et l’expédition. **Rejouer**, **Pause** et **Étape suivante** permettent d’inspecter le plan, l’occupation et les mesures. Le scénario reproductible utilise ses propres données. Les réglages du site de démonstration ouvert dans l’éditeur s’enregistrent dans ce même site.
+Le scénario fictif déroule la réception, le stockage, le réapprovisionnement N0, le prélèvement, le filmage et l’expédition. Dans **Simuler une commande**, le sélecteur permet de rejouer soit une commande enregistrée du site sélectionné (source **Données du backend**), soit la **Démonstration embarquée**. **Rejouer**, **Pause** et **Étape suivante** permettent d’inspecter le plan, l’occupation, le bras simulé et les mesures. Les réglages du site de démonstration ouvert dans l’éditeur s’enregistrent dans ce même site.
 
 Le catalogue des articles, l’inventaire et les commandes des sites se configurent via l’API documentée. La simulation de commande utilise des événements séquentiels et des trajets sur le graphe. La supervision de la flotte couvre les vérifications d’emprise et de réservations à chaque pas. Les cotes du plan et du bras de démonstration sont fictives. [Contrats de données et de transport](contracts/README.md)
 
@@ -148,9 +148,11 @@ if ($attendue -ne $obtenue) { throw 'Empreinte SHA-256 différente.' }
 
 Le bureau ouvre une démonstration avec un plan, un sélecteur de sites et une liste de chariots. La source **Données du backend** affiche l’instantané reçu du serveur local. **Démonstration** revient aux données fictives, disponibles hors connexion. [Contrats de données et de transport](contracts/README.md)
 
-Quand le backend est connecté, utiliser **Créer un site** ou **Modifier le site** dans le panneau **Sites**. L’édition de la démonstration conserve son identifiant. Le backend enregistre les sites dans `%LOCALAPPDATA%\IntraCore\sites-v1.json`. Pour utiliser un autre fichier, définir `INTRACORE_STATE_FILE` avant de démarrer Uvicorn.
+Quand le backend est connecté, choisir **Créer un site** dans le panneau **Sites**. Entrer le nom, la longueur, la largeur et la hauteur en mètres. Avec **Plan type**, ouvrir **Aperçu** puis créer le site avec la réception, les racks, les allées, le filmage et l’expédition déjà placés. **Plan vierge** crée un bâtiment à dessiner. Le modèle fictif utilise des cotes de départ et demande un bâtiment d’au moins 20 m de long, 8 m de large et 3 m de haut.
 
-Sélectionner un site puis **Modifier le plan** pour charger ses zones. **Ajouter une zone** crée un rectangle dont on peut régler la catégorie, le coin bas gauche et les dimensions en mètres. Le plan prévisualise les modifications. **Enregistrer le plan** conserve les zones pour ce site.
+Sélectionner un site puis **Modifier le plan**. Choisir le type de zone et tracer son rectangle à la souris. Pour la déplacer, la sélectionner puis la faire glisser ou utiliser les touches fléchées quand le plan a le focus. Tirer le coin supérieur droit pour la redimensionner. Les bords peuvent se toucher. Si une zone entre dans une autre, le bureau conserve sa dernière position valide. Le filmage peut être placé entièrement à l’intérieur de l’expédition. Les dimensions sont en mètres et les coordonnées se trouvent dans **Réglages avancés**. **Enregistrer le plan** conserve les modifications pour le site.
+
+Le backend enregistre les sites dans `%LOCALAPPDATA%\IntraCore\sites-v1.json`. Pour utiliser un autre fichier, définir `INTRACORE_STATE_FILE` avant de démarrer Uvicorn.
 
 Après avoir enregistré une **Zone de stockage** dans le plan, choisir **Configurer les racks** et sélectionner la zone. Renseigner les dimensions des travées, les écarts et les décalages en mètres, puis choisir l’orientation X ou Y. Le niveau N0 est à 0 m et les hauteurs de réserve, si renseignées, se séparent par des espaces. Utiliser **Prévisualiser** pour vérifier l’implantation sur le plan, puis **Enregistrer les racks** pour la retrouver après redémarrage. Le retrait d’une zone configurée nécessite de retirer ses racks depuis ce même formulaire.
 
@@ -182,7 +184,7 @@ Le module `forklift_priority` examine les demandes 5 avant les 1B. Il écarte le
 
 Le module `deadlock_management` repère les attentes circulaires et libère seulement des engagements futurs, en choisissant d’abord un 1B quand il peut céder. Une reprise demande une nouvelle proposition vérifiée.
 
-Utiliser **Superviser la simulation** dans **Sites** pour suivre une session locale ouverte par l’API du site. Le bureau affiche les 1B en jaune, les 5 en violet et les réservations en orange. Les trajets en pointillés, les cercles d’emprise et les alertes suivent le dernier pas reçu. La session contrôlée conserve l’état des emprises fixes au moment de son ouverture.
+Utiliser **Superviser la simulation** dans **Sites** pour suivre une session locale ouverte sur le site sélectionné. Lorsqu’aucune session n’est ouverte, **Démarrer les robots** ouvre une session contrôlée de simulation directement depuis le bureau avec **Lecture / Pause**, **Pas suivant** et **Arrêter la session**. Le bureau affiche les 1B en jaune, les 5 en violet et les réservations en orange. Les trajets en pointillés, les cercles d’emprise et les alertes suivent le dernier pas reçu. La session contrôlée conserve l’état des emprises fixes au moment de son ouverture.
 
 ## Workflow OpenSpec
 

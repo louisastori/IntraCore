@@ -1,7 +1,6 @@
 """Rapport géométrique en lecture seule pour un site enregistré."""
 
 from collections.abc import Mapping
-from itertools import combinations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -63,20 +62,6 @@ def _issue(
         code=code,
         message=message,
         references=tuple(sorted(references, key=lambda ref: (ref.kind, ref.id))),
-    )
-
-
-def _wrapping_in_dispatch(
-    first_kind: LayoutKind, first: Bounds, second_kind: LayoutKind, second: Bounds
-) -> bool:
-    return (
-        first_kind == LayoutKind.WRAPPING
-        and second_kind == LayoutKind.DISPATCH
-        and second.contains(first)
-    ) or (
-        second_kind == LayoutKind.WRAPPING
-        and first_kind == LayoutKind.DISPATCH
-        and first.contains(second)
     )
 
 
@@ -182,20 +167,16 @@ def validate_site(
                     GeometryReference(kind="zone", id=zone.id),
                 )
             )
-    for first, second in combinations(zones, 2):
-        area, other = bounds[first.id], bounds[second.id]
-        if area.overlaps(other) and not _wrapping_in_dispatch(
-            first.kind, area, second.kind, other
-        ):
-            problems.append(
-                _issue(
-                    "error",
-                    "overlapping_zones",
-                    f"Les zones {first.id} et {second.id} se recouvrent.",
-                    GeometryReference(kind="zone", id=first.id),
-                    GeometryReference(kind="zone", id=second.id),
-                )
+    for first, second in layout.conflicting_pairs():
+        problems.append(
+            _issue(
+                "error",
+                "overlapping_zones",
+                f"Les zones {first.id} et {second.id} se recouvrent.",
+                GeometryReference(kind="zone", id=first.id),
+                GeometryReference(kind="zone", id=second.id),
             )
+        )
 
     kinds = {zone.kind for zone in layout.elements}
     if LayoutKind.RECEIVING not in kinds:

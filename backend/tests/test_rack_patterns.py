@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from intracore.layout import LayoutFiles, SiteLayout
 from intracore.main import create_app
 from intracore.site_management import SnapshotFile
 from tests.test_layout import EXAMPLE, LAYOUT_ROUTE
@@ -67,7 +68,8 @@ def test_rejected_updates_preserve_the_plan_and_patterns(tmp_path: Path) -> None
             "width_m": 1.0,
         }
         initial = {**LAYOUT, "elements": [ZONE, obstacle]}
-        assert client.put(LAYOUT_ROUTE, json=initial).is_success
+        # Older plans could persist a rack area containing an obstacle.
+        LayoutFiles(repository.path).save(SiteLayout.model_validate(initial))
         saved = client.put(RACK, json=PARAMETERS)
         assert saved.is_success
         blocked = {**PARAMETERS, "offset_x_m": 0.0, "offset_y_m": 0.0}
