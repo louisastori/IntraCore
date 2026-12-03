@@ -34,6 +34,7 @@ from intracore.simulation_sessions import SimulationSessions, simulation_router
 from intracore.site_management import SnapshotFile, require_site, site_router
 from intracore.site_validation import ValidationReport, validate_site
 from intracore.store_orders import OrderFiles, store_order_router
+from intracore.traffic_scenarios import TrafficScenarioFiles
 from intracore.transport import SnapshotStore, snapshot_router
 from intracore.vehicle_catalog import CatalogFiles, catalog_router
 
@@ -108,11 +109,20 @@ def configure_sites(
         plan = layouts.read(site)
         return fixed_obstacles(plan, racks.patterns(site, plan))
 
-    sessions = SimulationSessions()
-    application.include_router(simulation_router(state, obstacle_map, sessions))
-
     def site_aisles(site: SiteDefinition) -> AisleNetwork:
         return calculate(site, aisles.read(site))
+
+    sessions = SimulationSessions()
+    application.include_router(
+        simulation_router(
+            state,
+            obstacle_map,
+            sessions,
+            TrafficScenarioFiles(repository.path),
+            layouts.read,
+            site_aisles,
+        )
+    )
 
     application.include_router(
         mobile_arm_router(picking, sessions, site_patterns, site_aisles)

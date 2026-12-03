@@ -12,6 +12,9 @@ pub enum LayoutKind {
     RackArea,
     Obstacle,
     Wrapping,
+    Charging,
+    ChargingBay,
+    DockBay,
 }
 
 impl LayoutKind {
@@ -22,6 +25,40 @@ impl LayoutKind {
             Self::RackArea => "Zone de stockage",
             Self::Obstacle => "Obstacle",
             Self::Wrapping => "Filmage",
+            Self::Charging => "Zone de recharge",
+            Self::ChargingBay => "Place de recharge",
+            Self::DockBay => "Emplacement de quai",
+        }
+    }
+
+    pub fn parent_kind(self, parent: Self) -> bool {
+        matches!(
+            (self, parent),
+            (Self::ChargingBay, Self::Charging) | (Self::DockBay, Self::Receiving | Self::Dispatch)
+        )
+    }
+
+    pub fn is_bay(self) -> bool {
+        matches!(self, Self::ChargingBay | Self::DockBay)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessSide {
+    West,
+    East,
+    South,
+    North,
+}
+
+impl AccessSide {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::West => "Gauche",
+            Self::East => "Droite",
+            Self::South => "Bas",
+            Self::North => "Haut",
         }
     }
 }
@@ -35,6 +72,10 @@ pub struct LayoutElement {
     pub y_m: f64,
     pub length_m: f64,
     pub width_m: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_side: Option<AccessSide>,
 }
 
 impl LayoutElement {
@@ -47,11 +88,17 @@ impl LayoutElement {
             && self.y_m + self.width_m - width <= BOUNDARY_TOLERANCE_M
     }
 
-    fn contains(&self, other: &Self) -> bool {
+    pub fn contains(&self, other: &Self) -> bool {
         self.x_m - other.x_m <= BOUNDARY_TOLERANCE_M
             && self.y_m - other.y_m <= BOUNDARY_TOLERANCE_M
             && other.x_m + other.length_m - (self.x_m + self.length_m) <= BOUNDARY_TOLERANCE_M
             && other.y_m + other.width_m - (self.y_m + self.width_m) <= BOUNDARY_TOLERANCE_M
+    }
+
+    pub fn supports(&self, other: &Self) -> bool {
+        other.parent_id.as_deref() == Some(&self.id)
+            && other.kind.parent_kind(self.kind)
+            && self.contains(other)
     }
 
     pub fn conflicts_with(&self, other: &Self) -> bool {
@@ -68,6 +115,8 @@ impl LayoutElement {
         overlap_x > BOUNDARY_TOLERANCE_M
             && overlap_y > BOUNDARY_TOLERANCE_M
             && !wrapping_in_dispatch
+            && !self.supports(other)
+            && !other.supports(self)
     }
 }
 

@@ -12,9 +12,7 @@ from tests.environments.mysql_writer import export_sql, import_mysql, verify_mys
 from tests.environments.scenarios import SCHEMA_DEFAULT, build_environments
 from tests.environments.simulation_driver import drive_traffic_http
 
-DEFAULT_OUTPUT = (
-    Path(__file__).resolve().parents[3] / "dist" / "IntraCore-Environnements-Test"
-)
+DEFAULT_OUTPUT = Path(__file__).resolve().parents[3] / "dist" / "Simulations"
 
 
 def main(argv: Sequence[str] | None = None) -> int:

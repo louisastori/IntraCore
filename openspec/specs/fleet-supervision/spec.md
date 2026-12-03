@@ -51,3 +51,57 @@ Lorsque **Superviser la simulation** est actif dans le bureau Windows pour le si
 - **GIVEN** un outil externe pilote déjà une session sur le site sélectionné
 - **WHEN** l’utilisateur active **Superviser la simulation**
 - **THEN** le bureau affiche la télémétrie en direct en mode observation et n’écrase pas la session externe sans action explicite d’arrêt.
+
+### Requirement: Replay configured traffic scenarios in isolation
+Le backend SHALL lister les scénarios de trafic du site et calculer un rejeu borné à partir de ses poses enregistrées. Chaque pas SHALL exposer les poses, les trajets acceptés ou refusés et les alertes comme en supervision. Le rejeu SHALL préserver les fichiers et toute session de supervision active.
+
+#### Scenario: Quatre chariots avancent au même pas
+- **GIVEN** le site d’essai **Flotte simultanée** avec deux chariots 1B et deux chariots 5 dans des allées distinctes
+- **WHEN** le scénario est lancé
+- **THEN** le rejeu contient une pose initiale et 48 pas de 250 ms, et chacun des quatre chariots change de position à chaque pas sur un trajet accepté sans alerte.
+
+#### Scenario: Le chariot s’arrête en approchant d’un obstacle
+- **GIVEN** le site d’essai **Arrêt avant collision** avec un 1B à distance d’un obstacle sur sa trajectoire
+- **WHEN** le scénario est lancé
+- **THEN** le rejeu présente d’abord au moins un pas accepté suivi d’un trajet refusé, se termine au premier refus et conserve au dernier pas la pose du pas précédent avec une alerte identifiant le chariot et l’obstacle.
+
+#### Scenario: Rejeu demandé en présence d’une session active
+- **GIVEN** une session de supervision active sur un site d’essai
+- **WHEN** l’utilisateur calcule deux fois le même scénario à partir de la même configuration enregistrée
+- **THEN** les deux rejeux sont identiques et la session active conserve son identifiant, son pas et ses poses.
+
+#### Scenario: Scénario absent pour le site
+- **GIVEN** un site existant sans scénario de trafic configuré
+- **WHEN** le client demande la liste, puis essaie d’exécuter un identifiant de scénario
+- **THEN** la liste est vide et la demande d’exécution renvoie HTTP 404.
+
+### Requirement: Show the destination and progressive changes of heading
+Pour chaque trajet planifié, la supervision SHALL afficher la destination, le trajet à venir et le sens de déplacement. Les changements de cap SHALL être calculés et horodatés selon la cinématique du chariot. Le moteur SHALL conserver la dernière pose acceptée si l’emprise balayée est bloquée et indiquer le motif du refus.
+
+#### Scenario: Virage de 90 degrés avec une emprise suffisante
+- **GIVEN** un chariot simulé et un virage dégagé reliant deux axes perpendiculaires
+- **WHEN** la supervision exécute la manœuvre
+- **THEN** la destination et le trajet sont visibles avant l’arrivée, le cap passe par au moins une valeur intermédiaire avant de s’aligner sur le second axe, et toute pose publiée respecte les limites du profil configuré.
+
+#### Scenario: Encombrement uniquement au milieu du virage
+- **GIVEN** un virage dont les poses de départ et d’arrivée sont libres, mais dont l’emprise balayée rencontre un obstacle
+- **WHEN** le mouvement est contrôlé
+- **THEN** le chariot s’arrête à la dernière pose acceptée, et la supervision indique le trajet refusé et l’obstacle sans animer un déplacement refusé.
+
+### Requirement: Simulate the end-of-shift return to charging
+La commande **Fin de journée** SHALL affecter une place de recharge libre et accessible à chaque chariot simulé qui peut y accéder. L’interface SHALL montrer la place cible et l’état du chariot. La charge simulée SHALL commencer une fois le chariot arrêté sur sa place et se terminer après la durée simulée configurée.
+
+#### Scenario: Arrivée et charge sur une place libre
+- **GIVEN** deux chariots disponibles et deux places de recharge accessibles
+- **WHEN** l’utilisateur active **Fin de journée** et laisse avancer le temps simulé
+- **THEN** les chariots suivent deux destinations distinctes, s’arrêtent sur leurs places respectives et passent de **Vers la recharge** à **En charge** puis **Charge terminée**.
+
+#### Scenario: La zone de recharge est pleine
+- **GIVEN** toutes les places compatibles sont réservées ou occupées
+- **WHEN** un autre chariot doit rejoindre la recharge
+- **THEN** le logiciel l’indique **En attente de place** et ne lui affecte aucune de ces places. Quand une place est libérée et accessible, le chariot peut recevoir une destination.
+
+#### Scenario: Destination inaccessible ou zone absente
+- **GIVEN** un site sans zone de recharge accessible
+- **WHEN** l’utilisateur demande la fin de journée
+- **THEN** la supervision indique la raison et le chariot reste sur sa dernière pose autorisée.

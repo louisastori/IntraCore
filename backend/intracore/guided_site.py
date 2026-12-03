@@ -94,7 +94,7 @@ def _warehouse_plan(site: SiteDefinition) -> StarterPlan:
     left_axis, right_axis = dock_length + 1.5, dispatch_start - 1.5
     storage_start, storage_end = left_axis + 1.3, right_axis - 1.3
     row_length = storage_end - storage_start
-    bands = int(min(7, (dims.width_m - 2.5) / 3.0))
+    bands = max(1, int(min(7, (dims.width_m - 1.9) / 4.1)))
 
     zones = [
         LayoutElement(
@@ -149,28 +149,41 @@ def _warehouse_plan(site: SiteDefinition) -> StarterPlan:
     )
     settings = {}
     for band in range(bands):
-        y = 1.5 + 3.0 * band
-        zone_id = f"stock-{band + 1}"
+        base_y = round(1.1 + 4.1 * band, 3)
+        band_num = band + 1
+        bas_id = f"stock-{band_num}-bas"
+        haut_id = f"stock-{band_num}-haut"
         zones.append(
             LayoutElement(
-                id=zone_id,
+                id=bas_id,
                 kind=LayoutKind.RACK_AREA,
                 x_m=storage_start,
-                y_m=y + 2.05,
+                y_m=base_y,
+                length_m=row_length,
+                width_m=0.9,
+            )
+        )
+        zones.append(
+            LayoutElement(
+                id=haut_id,
+                kind=LayoutKind.RACK_AREA,
+                x_m=storage_start,
+                y_m=round(base_y + 3.0, 3),
                 length_m=row_length,
                 width_m=0.9,
             )
         )
         aisles.append(
             AisleDefinition(
-                id=f"allee-{band + 1}",
+                id=f"allee-{band_num}",
                 kind="internal",
-                start=Point(x_m=left_axis + 1, y_m=y + 0.9),
-                end=Point(x_m=right_axis - 1, y_m=y + 0.9),
+                start=Point(x_m=left_axis + 1, y_m=round(base_y + 1.95, 3)),
+                end=Point(x_m=right_axis - 1, y_m=round(base_y + 1.95, 3)),
                 width_m=1.8,
             )
         )
-        settings[zone_id] = rack
+        settings[bas_id] = rack
+        settings[haut_id] = rack
     return StarterPlan(
         layout=SiteLayout(schema_version="1", site_id=site.id, elements=tuple(zones)),
         rack_settings=settings,

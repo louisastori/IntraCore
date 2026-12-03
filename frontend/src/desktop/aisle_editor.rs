@@ -49,7 +49,7 @@ mod tests {
         assert!(editor.preview.is_none());
     }
 }
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Ui};
 
 use crate::aisles::{AisleDefinition, AisleKind, AisleNetwork, AislePlan, Point};
 use crate::domain::SchemaVersion;
@@ -162,6 +162,35 @@ impl AisleWorkspace {
         self.pending.is_some() || self.editor.is_some()
     }
 
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.aisles != editor.original)
+    }
+
+    pub fn close(&mut self) {
+        if self.editor.take().is_some() {
+            self.pending = None;
+        }
+    }
+
+    pub fn preview(&self) -> Option<&AisleNetwork> {
+        self.editor.as_ref()?.preview.as_ref()
+    }
+
+    pub fn save(&mut self) -> Option<AisleRequest> {
+        let operation = self.editor.as_mut()?.operation(false)?;
+        self.begin(operation)
+    }
+
     pub fn rendered(&self) -> Option<&AisleNetwork> {
         self.editor
             .as_ref()
@@ -169,40 +198,33 @@ impl AisleWorkspace {
             .or(self.saved.as_ref())
     }
 
-    pub fn show(&mut self, context: &Context) -> Option<AisleRequest> {
+    pub fn show(&mut self, ui: &mut Ui) -> Option<AisleRequest> {
         let editor = self.editor.as_mut()?;
-        match editor.show(context, self.pending.is_some())? {
-            EditorAction::Submit(operation) => self.begin(operation),
-            EditorAction::Close => {
-                self.editor = None;
-                None
-            }
-        }
+        let operation = editor.show(ui, self.pending.is_some())?;
+        self.begin(operation)
     }
 }
 
 struct AisleEditor {
     site_id: String,
     aisles: Vec<AisleForm>,
+    original: Vec<AisleForm>,
     revision: u64,
     preview: Option<AisleNetwork>,
     error: Option<String>,
 }
 
-enum EditorAction {
-    Submit(AisleOperation),
-    Close,
-}
-
 impl AisleEditor {
     fn new(saved: &AisleNetwork) -> Self {
+        let aisles: Vec<_> = saved
+            .aisles
+            .iter()
+            .map(|aisle| AisleForm::from(&aisle.definition))
+            .collect();
         Self {
             site_id: saved.site_id.clone(),
-            aisles: saved
-                .aisles
-                .iter()
-                .map(|aisle| AisleForm::from(&aisle.definition))
-                .collect(),
+            original: aisles.clone(),
+            aisles,
             revision: 0,
             preview: None,
             error: None,
@@ -243,54 +265,47 @@ impl AisleEditor {
         })
     }
 
-    fn show(&mut self, context: &Context, pending: bool) -> Option<EditorAction> {
+    fn operation(&mut self, preview: bool) -> Option<AisleOperation> {
+        match self.plan() {
+            Ok(plan) if preview => Some(AisleOperation::Preview(plan)),
+            Ok(plan) => Some(AisleOperation::Save(plan)),
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, pending: bool) -> Option<AisleOperation> {
         let mut action = None;
-        egui::Window::new("Allées de circulation")
-            .default_width(345.0)
-            .default_pos(egui::pos2(32.0, 170.0))
-            .collapsible(false)
-            .show(context, |ui| {
-                ui.add_enabled_ui(!pending, |ui| {
-                    ui.label("Indique les deux extrémités de l’axe et la largeur du couloir.");
-                    if ui.button("Ajouter une allée").clicked() {
-                        self.add_aisle();
-                        self.changed();
-                    }
-                    self.show_aisles(ui);
-                    if let Some(preview) = &self.preview {
-                        ui.label(format!(
-                            "Aperçu de {} allée(s) · {} jonction(s)",
-                            preview.aisles.len(),
-                            preview.junctions.len()
-                        ));
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        let preview = ui.button("Prévisualiser les allées").clicked();
-                        let save = ui.button("Enregistrer les allées").clicked();
-                        if preview || save {
-                            match self.plan() {
-                                Ok(plan) => {
-                                    action = Some(EditorAction::Submit(if preview {
-                                        AisleOperation::Preview(plan)
-                                    } else {
-                                        AisleOperation::Save(plan)
-                                    }));
-                                }
-                                Err(error) => self.error = Some(error),
-                            }
-                        }
-                        if ui.button("Fermer").clicked() {
-                            action = Some(EditorAction::Close);
-                        }
-                    });
-                });
-                if pending {
-                    ui.label("Calcul des allées…");
-                }
-                if let Some(error) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
+        ui.add_enabled_ui(!pending, |ui| {
+            ui.label("Indique les deux extrémités de l’axe et la largeur du couloir.");
+            if ui.button("Ajouter une allée").clicked() {
+                self.add_aisle();
+                self.changed();
+            }
+            self.show_aisles(ui);
+            if let Some(preview) = &self.preview {
+                ui.label(format!(
+                    "Aperçu de {} allée(s) · {} jonction(s)",
+                    preview.aisles.len(),
+                    preview.junctions.len()
+                ));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let preview = ui.button("Prévisualiser les allées").clicked();
+                let save = ui.button("Enregistrer les allées").clicked();
+                if preview || save {
+                    action = self.operation(preview);
                 }
             });
+        });
+        if pending {
+            ui.label("Calcul des allées…");
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
+        }
         action
     }
 
@@ -324,6 +339,7 @@ impl AisleEditor {
     }
 }
 
+#[derive(Clone, PartialEq)]
 struct AisleForm {
     id: String,
     kind: AisleKind,

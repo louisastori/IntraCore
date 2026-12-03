@@ -1,16 +1,20 @@
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use crate::fleet_telemetry::FleetTelemetry;
+use crate::domain::{VehiclePose, VehicleState};
+use crate::fleet_telemetry::{FleetTelemetry, interpolate_pose};
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(350);
 const STEP_INTERVAL: Duration = Duration::from_millis(250);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisionAction {
     StartAutopilot,
     TogglePlay,
     StepOnce,
     StopSession,
+    EndShift,
+    ReleaseCharging(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +23,11 @@ pub enum SupervisionOperation {
     StartAutopilot,
     StepAutopilot(String),
     StopSession(String),
+    EndShift(String),
+    ReleaseCharging {
+        session_id: String,
+        vehicle_id: String,
+    },
 }
 
 pub struct SupervisionRequest {
@@ -38,6 +47,7 @@ pub struct SupervisionMonitor {
     playing: bool,
     owned_session: Option<String>,
     report: Option<FleetTelemetry>,
+    last_motion: Option<(Instant, BTreeMap<String, VehiclePose>)>,
     pub error: Option<String>,
 }
 
@@ -73,12 +83,19 @@ impl SupervisionMonitor {
         self.playing = false;
         self.owned_session = None;
         self.report = None;
+        self.last_motion = None;
         self.error = None;
     }
 
     pub fn toggle(&mut self) {
         self.enabled = !self.enabled;
         self.reset_request();
+    }
+
+    pub fn open(&mut self) {
+        if !self.enabled {
+            self.toggle();
+        }
     }
 
     pub fn select_site(&mut self, site_id: Option<&str>) {
@@ -137,6 +154,23 @@ impl SupervisionMonitor {
                 self.playing = false;
                 self.issue(SupervisionOperation::StopSession(session_id))
             }
+            SupervisionAction::EndShift => {
+                let session_id = self.owned_session.clone()?;
+                if self.pending.is_some() {
+                    return None;
+                }
+                self.issue(SupervisionOperation::EndShift(session_id))
+            }
+            SupervisionAction::ReleaseCharging(vehicle_id) => {
+                let session_id = self.owned_session.clone()?;
+                if self.pending.is_some() {
+                    return None;
+                }
+                self.issue(SupervisionOperation::ReleaseCharging {
+                    session_id,
+                    vehicle_id,
+                })
+            }
         }
     }
 
@@ -173,6 +207,7 @@ impl SupervisionMonitor {
                 self.owned_session = None;
                 self.playing = false;
                 self.report = None;
+                self.last_motion = None;
                 self.error = None;
                 self.next_poll = None;
             }
@@ -183,11 +218,40 @@ impl SupervisionMonitor {
                 self.playing = self.owned_session.is_some();
                 self.next_step = Some(now + STEP_INTERVAL);
                 self.report = Some(report);
+                self.last_motion = None;
                 self.error = None;
             }
-            (SupervisionOperation::StepAutopilot(_), Ok(Some(report)))
-                if self.site_id.as_deref() == Some(report.site_id.as_str()) =>
-            {
+            (
+                SupervisionOperation::StepAutopilot(_)
+                | SupervisionOperation::EndShift(_)
+                | SupervisionOperation::ReleaseCharging { .. },
+                Ok(Some(report)),
+            ) if self.site_id.as_deref() == Some(report.site_id.as_str()) => {
+                if matches!(operation, SupervisionOperation::StepAutopilot(_)) {
+                    self.last_motion = self.report.as_ref().and_then(|previous| {
+                        let before = previous.frame.as_ref()?;
+                        let after = report.frame.as_ref()?;
+                        if previous.session_id != report.session_id || after.tick != before.tick + 1
+                        {
+                            return None;
+                        }
+                        Some((
+                            now,
+                            before
+                                .snapshot
+                                .vehicles
+                                .iter()
+                                .filter(|vehicle| {
+                                    report
+                                        .paths
+                                        .iter()
+                                        .any(|path| path.vehicle_id == vehicle.id && path.accepted)
+                                })
+                                .map(|vehicle| (vehicle.id.clone(), vehicle.pose.clone()))
+                                .collect(),
+                        ))
+                    });
+                }
                 self.next_step = Some(now + STEP_INTERVAL);
                 self.report = Some(report);
                 self.error = None;
@@ -198,6 +262,7 @@ impl SupervisionMonitor {
                 if report.frame.is_none() {
                     self.owned_session = None;
                     self.playing = false;
+                    self.last_motion = None;
                 }
                 self.report = Some(report);
                 self.error = None;
@@ -218,6 +283,16 @@ impl SupervisionMonitor {
         self.report
             .as_ref()
             .filter(|report| report.site_id == site_id)
+    }
+
+    pub fn display_pose(&self, vehicle: &VehicleState) -> VehiclePose {
+        if let Some((started, previous)) = &self.last_motion
+            && let Some(before) = previous.get(&vehicle.id)
+        {
+            let fraction = (started.elapsed().as_secs_f64() / STEP_INTERVAL.as_secs_f64()).min(1.0);
+            return interpolate_pose(before, &vehicle.pose, fraction);
+        }
+        vehicle.pose.clone()
     }
 }
 
@@ -273,6 +348,51 @@ mod tests {
         );
         assert!(monitor.report("site-b").is_some());
         assert!(monitor.report("site-a").is_none());
+    }
+
+    #[test]
+    fn end_shift_and_place_release_belong_to_the_active_site_and_session() {
+        let mut monitor = SupervisionMonitor::default();
+        monitor.select_site(Some("atelier"));
+        monitor.open();
+        assert!(monitor.apply(SupervisionAction::EndShift).is_none());
+        let start = monitor.apply(SupervisionAction::StartAutopilot).unwrap();
+        monitor.receive(
+            start.sequence,
+            &start.operation,
+            Ok(Some(telemetry("atelier", "session-a", 0))),
+        );
+        let shift = monitor.apply(SupervisionAction::EndShift).unwrap();
+        assert_eq!(shift.site_id, "atelier");
+        assert_eq!(
+            shift.operation,
+            SupervisionOperation::EndShift("session-a".into())
+        );
+        let mut report = telemetry("atelier", "session-a", 0);
+        report.destinations = serde_json::from_value(serde_json::json!([
+            {"vehicle_id":"chariot-a", "state":"charged", "charge_percent":100, "points":[], "target_id":"charge-a"},
+            {"vehicle_id":"chariot-b", "state":"waiting", "points":[]}
+        ])).unwrap();
+        assert_eq!(report.destinations[0].state.label(), "Charge terminée");
+        assert_eq!(report.destinations[1].state.label(), "En attente de place");
+        monitor.receive(shift.sequence, &shift.operation, Ok(Some(report)));
+        let release = monitor
+            .apply(SupervisionAction::ReleaseCharging("chariot-a".into()))
+            .unwrap();
+        assert_eq!(
+            release.operation,
+            SupervisionOperation::ReleaseCharging {
+                session_id: "session-a".into(),
+                vehicle_id: "chariot-a".into()
+            }
+        );
+        monitor.select_site(Some("autre"));
+        monitor.receive(
+            release.sequence,
+            &release.operation,
+            Ok(Some(telemetry("atelier", "session-a", 1))),
+        );
+        assert!(monitor.report("autre").is_none());
     }
 
     #[test]

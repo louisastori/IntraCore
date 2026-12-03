@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from http import HTTPStatus
 from math import cos, sin
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -17,8 +17,10 @@ from intracore.racks import RackBay, RackPattern
 from intracore.robotic_arm import ArmModel, Point3
 from intracore.robotic_picking import Picking, PickRequest
 from intracore.simulation_clock import TickNumber
-from intracore.simulation_sessions import SimulationSessions
 from intracore.site_management import require_site
+
+if TYPE_CHECKING:
+    from intracore.simulation_sessions import SimulationSessions
 
 
 class CoordinatedPick(BaseModel):
@@ -77,7 +79,7 @@ def pick_source(
 
 def mobile_arm_router(
     picking: Picking,
-    sessions: SimulationSessions,
+    sessions: "SimulationSessions",
     racks: Callable[[SiteDefinition], tuple[RackPattern, ...]],
     aisles: Callable[[SiteDefinition], AisleNetwork],
 ) -> APIRouter:

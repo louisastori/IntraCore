@@ -148,6 +148,8 @@ if ($attendue -ne $obtenue) { throw 'Empreinte SHA-256 différente.' }
 
 Le bureau ouvre une démonstration avec un plan, un sélecteur de sites et une liste de chariots. La source **Données du backend** affiche l’instantané reçu du serveur local. **Démonstration** revient aux données fictives, disponibles hors connexion. [Contrats de données et de transport](contracts/README.md)
 
+Les actions de la colonne **Sites** ouvrent chacune une page au centre de la fenêtre. **Vue d’ensemble** revient au plan et à la flotte. Lorsqu’un formulaire contient des modifications, le bureau propose **Enregistrer et continuer**, **Abandonner** ou **Rester** avant de changer de page, de site ou de source.
+
 Quand le backend est connecté, choisir **Créer un site** dans le panneau **Sites**. Entrer le nom, la longueur, la largeur et la hauteur en mètres. Avec **Plan type**, ouvrir **Aperçu** puis créer le site avec la réception, les racks, les allées, le filmage et l’expédition déjà placés. **Plan vierge** crée un bâtiment à dessiner. Le modèle fictif utilise des cotes de départ et demande un bâtiment d’au moins 20 m de long, 8 m de large et 3 m de haut.
 
 Sélectionner un site puis **Modifier le plan**. Choisir le type de zone et tracer son rectangle à la souris. Pour la déplacer, la sélectionner puis la faire glisser ou utiliser les touches fléchées quand le plan a le focus. Tirer le coin supérieur droit pour la redimensionner. Les bords peuvent se toucher. Si une zone entre dans une autre, le bureau conserve sa dernière position valide. Le filmage peut être placé entièrement à l’intérieur de l’expédition. Les dimensions sont en mètres et les coordonnées se trouvent dans **Réglages avancés**. **Enregistrer le plan** conserve les modifications pour le site.

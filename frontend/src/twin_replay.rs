@@ -2,6 +2,7 @@ use serde::Deserialize;
 
 use crate::aisles::AisleNetwork;
 use crate::domain::{SiteDefinition, VehicleCategory};
+use crate::fleet_telemetry::{TimedPose, interpolate_pose};
 use crate::layout::SiteLayout;
 use crate::racks::RackBay;
 
@@ -53,6 +54,31 @@ pub struct TwinEvent {
     pub filled: Option<Location>,
     pub vacated: Option<Location>,
     pub arm: Vec<ArmSegment>,
+    #[serde(default)]
+    pub poses: Vec<TimedPose>,
+    #[serde(default)]
+    pub dock_bay_id: Option<String>,
+}
+
+impl TwinEvent {
+    pub fn timed_pose(&self, elapsed: u64) -> Option<(crate::domain::VehiclePose, f64)> {
+        let relative = elapsed.saturating_sub(self.start_ms);
+        let index = self
+            .poses
+            .partition_point(|frame| frame.elapsed_ms <= relative);
+        let current = self.poses.get(index.saturating_sub(1))?;
+        if let Some(next) = self.poses.get(index)
+            && next.elapsed_ms > current.elapsed_ms
+        {
+            let fraction = relative.saturating_sub(current.elapsed_ms) as f64
+                / (next.elapsed_ms - current.elapsed_ms) as f64;
+            return Some((
+                interpolate_pose(&current.pose, &next.pose, fraction),
+                next.speed_m_s,
+            ));
+        }
+        Some((current.pose.clone(), current.speed_m_s))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,4 +135,29 @@ pub struct TwinReplay {
     pub blocked: Option<TwinBlock>,
     pub packing: Option<Packing>,
     pub stats: TwinStats,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_uses_short_heading_interpolation_and_still_loads_legacy_events() {
+        let legacy = serde_json::json!({"phase":"dispatch", "start_ms":100, "end_ms":800,
+            "travel_ms":500, "path":[[0, 0], [1, 0]], "actor":"1B", "arm": []});
+        let legacy_event: TwinEvent = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(legacy_event.timed_pose(150).is_none());
+        let mut detail = legacy;
+        detail["dock_bay_id"] = serde_json::json!("depot-a");
+        detail["poses"] = serde_json::json!([
+            {"elapsed_ms":0, "pose":{"x_m":0,"y_m":0,"heading_rad":3.13}, "speed_m_s":0},
+            {"elapsed_ms":500, "pose":{"x_m":1,"y_m":0,"heading_rad":-3.13}, "speed_m_s":-1}
+        ]);
+        let event: TwinEvent = serde_json::from_value(detail).unwrap();
+        let (pose, speed) = event.timed_pose(350).unwrap();
+        assert_eq!(pose.x_m, 0.5);
+        assert!((pose.heading_rad.abs() - std::f64::consts::PI).abs() < 1e-8);
+        assert!(speed < 0.0);
+        assert_eq!(event.dock_bay_id.as_deref(), Some("depot-a"));
+    }
 }

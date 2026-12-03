@@ -137,7 +137,7 @@ def test_api_reopen_sites_vehicles_validation_stock_and_orders(
         }
 
         grand_stock = client.get("/api/v1/sites/test-grand/stock").json()
-        assert len(grand_stock) == 3496
+        assert len(grand_stock) == 6992
 
         for site_entry in manifest["sites"]:
             sid = site_entry["id"]
@@ -392,3 +392,131 @@ def test_live_traffic_driver_moves_robots_on_complete_sites(
             assert report.ticks_executed == 6
             assert report.accepted_moves > 0
             assert report.vehicles_moved >= 2
+
+
+def test_complete_sites_expose_parallel_docks_charging_reverse_dock_and_traffic(
+    built_env: EnvironmentDataset, generated_dir: Path
+) -> None:
+    state_path = generated_dir / "backend" / "sites-v1.json"
+    repository = SnapshotFile(state_path, state_path)
+    expected_lanes = {
+        "test-mini": 3,
+        "test-stock": 4,
+        "test-commandes": 4,
+        "test-standard": 5,
+        "test-grand": 10,
+    }
+
+    with TestClient(create_app(repository=repository)) as client:
+        for scenario in built_env.sites:
+            if scenario.template != "complet":
+                continue
+            sid = scenario.site.id
+            layout = client.get(f"/api/v1/sites/{sid}/layout").json()
+            elements = layout["elements"]
+
+            rec_zone = next(z for z in elements if z["id"] == "reception")
+            exp_zone = next(z for z in elements if z["id"] == "expedition")
+            wrapping = next(z for z in elements if z["kind"] == "wrapping")
+            for parent_id, access_side in (
+                ("reception", "east"),
+                ("expedition", "west"),
+            ):
+                lanes = sorted(
+                    (
+                        zone
+                        for zone in elements
+                        if zone["kind"] == "dock_bay"
+                        and zone.get("parent_id") == parent_id
+                    ),
+                    key=lambda zone: zone["y_m"],
+                )
+                assert len(lanes) == expected_lanes[sid], sid
+                assert {zone["access_side"] for zone in lanes} == {access_side}, sid
+                assert len({(zone["x_m"], zone["length_m"]) for zone in lanes}) == 1
+                assert all(
+                    a["y_m"] + a["width_m"] <= b["y_m"] + 1e-6
+                    for a, b in zip(lanes, lanes[1:], strict=False)
+                )
+                if parent_id == "reception":
+                    assert all(
+                        abs(
+                            (zone["x_m"] + zone["length_m"])
+                            - (rec_zone["x_m"] + rec_zone["length_m"])
+                        )
+                        < 1e-6
+                        for zone in lanes
+                    ), sid
+                else:
+                    assert all(
+                        abs(zone["x_m"] - exp_zone["x_m"]) < 1e-6 for zone in lanes
+                    ), sid
+                    assert abs(wrapping["width_m"] - lanes[0]["width_m"]) < 1e-6, sid
+                    assert wrapping["x_m"] - exp_zone["x_m"] <= 0.1 + 1e-6, sid
+
+            charging_zones = [zone for zone in elements if zone["kind"] == "charging"]
+            charging_bays = [
+                zone for zone in elements if zone["kind"] == "charging_bay"
+            ]
+            assert len(charging_zones) == 1, sid
+            assert len(charging_bays) >= len(scenario.vehicles), sid
+            assert {bay["access_side"] for bay in charging_bays} == {"south"}, sid
+
+            # Scénario de trafic rejouable depuis Simuler une commande
+            scenarios_doc = client.get(
+                f"/api/v1/sites/{sid}/simulation/scenarios"
+            ).json()
+            assert scenarios_doc["scenarios"], sid
+            scenario_id = scenarios_doc["scenarios"][0]["id"]
+            replay = client.post(
+                f"/api/v1/sites/{sid}/simulation/scenarios/{scenario_id}/replay"
+            )
+            assert replay.status_code == 200, f"{sid}: {replay.text}"
+            frames = replay.json()["frames"]
+            assert len(frames) > 2, sid
+            assert any(
+                path["accepted"] for frame in frames[1:] for path in frame["paths"]
+            ), sid
+            assert all(not frame["alerts"] for frame in frames), sid
+
+            # Fin de journée : tous les chariots obtiennent une place de recharge
+            started = client.post(f"/api/v1/sites/{sid}/simulation/autopilot/start")
+            assert started.status_code == 201, f"{sid}: {started.text}"
+            session_id = started.json()["session_id"]
+            ended = client.post(
+                f"/api/v1/sites/{sid}/simulation/autopilot/end-shift",
+                json={"session_id": session_id},
+            )
+            assert ended.status_code == 200, f"{sid}: {ended.text}"
+            destinations = ended.json()["destinations"]
+            assert len(destinations) == len(scenario.vehicles), sid
+            assert all(
+                dest["state"] == "charging_route" and dest["target_id"] is not None
+                for dest in destinations
+            ), f"{sid}: {destinations}"
+            assert len({dest["target_id"] for dest in destinations}) == len(
+                scenario.vehicles
+            ), sid
+            client.delete(
+                f"/api/v1/sites/{sid}/simulation",
+                params={"session_id": session_id},
+            )
+
+        # Les simulations pré-calculées expédiées doivent déposer en marche arrière sur un quai marqué
+        for slug in (
+            "test-mini-complet",
+            "test-stock-reappro-chariot-5",
+            "test-stock-cycle-6-phases",
+            "test-standard-multi-allees",
+            "test-commandes-contention",
+        ):
+            payload = json.loads(
+                (generated_dir / "simulations" / f"{slug}.json").read_text(
+                    encoding="utf-8"
+                )
+            )["replay"]
+            assert payload["blocked"] is None, slug
+            dispatch_event = payload["events"][-1]
+            assert dispatch_event["phase"] == "dispatch", slug
+            assert dispatch_event["dock_bay_id"] is not None, slug
+            assert any(pose["speed_m_s"] < 0 for pose in dispatch_event["poses"]), slug

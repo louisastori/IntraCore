@@ -133,11 +133,14 @@ def _collect_rows(
         )
 
         for zone in scenario.layout.elements:
+            zone_kind = _ZONE_KIND_MAP.get(zone.kind)
+            if zone_kind is None:
+                continue
             zones_rows.append(
                 (
                     sid,
                     zone.id,
-                    _ZONE_KIND_MAP[zone.kind],
+                    zone_kind,
                     zone.x_m,
                     zone.y_m,
                     zone.length_m,

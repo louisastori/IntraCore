@@ -16,7 +16,8 @@ from intracore.domain import (
     VehiclePose,
     VehicleState,
 )
-from intracore.layout import LayoutElement, LayoutKind, SiteLayout
+from intracore.layout import AccessSide, LayoutElement, LayoutKind, SiteLayout
+from intracore.maneuvers import access_heading
 from intracore.pallet_inventory import Pallet, PalletInventory, RackLocation
 from intracore.product_catalog import Product
 from intracore.rack_storage import rack_slots
@@ -175,6 +176,12 @@ class _SiteSpec:
     store_count: int
     expected_diagnostics: tuple[str, ...]
     edge_cases: tuple[str, ...]
+    dock_rec_m: float = 3.6
+    dock_exp_m: float = 19.0
+    work_width_m: float = 18.0
+    dock_lanes: int = 0
+    dock_lane_width_m: float = 4.0
+    charging_bays: int = 0
 
 
 @dataclass
@@ -243,8 +250,8 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
     _SiteSpec(
         site_id="test-mini",
         name="Test · Petit site",
-        length_m=30.0,
-        width_m=8.0,
+        length_m=47.0,
+        width_m=23.2,
         height_m=4.5,
         template="complet",
         bands=1,
@@ -256,12 +263,18 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
         store_count=3,
         expected_diagnostics=(),
         edge_cases=("Petit entrepôt minimal à 1 allée interne et 6 références",),
+        dock_rec_m=3.0,
+        dock_exp_m=19.0,
+        work_width_m=13.2,
+        dock_lanes=3,
+        dock_lane_width_m=3.3,
+        charging_bays=2,
     ),
     _SiteSpec(
         site_id="test-standard",
         name="Test · Site standard",
-        length_m=60.0,
-        width_m=24.0,
+        length_m=72.0,
+        width_m=41.0,
         height_m=8.0,
         template="complet",
         bands=7,
@@ -272,13 +285,19 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
         city="Lyon",
         store_count=8,
         expected_diagnostics=(),
-        edge_cases=("Site moyen à 7 allées et flotte mixte 2×1B / 1×5",),
+        edge_cases=("Site moyen à 7 allées double face et flotte mixte 2×1B / 1×5",),
+        dock_rec_m=3.6,
+        dock_exp_m=19.0,
+        work_width_m=30.0,
+        dock_lanes=5,
+        dock_lane_width_m=5.0,
+        charging_bays=3,
     ),
     _SiteSpec(
         site_id="test-grand",
         name="Test · Grand volume",
-        length_m=150.0,
-        width_m=60.0,
+        length_m=156.0,
+        width_m=92.0,
         height_m=10.0,
         template="complet",
         bands=19,
@@ -290,15 +309,21 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
         store_count=30,
         expected_diagnostics=(),
         edge_cases=(
-            "Montée en charge : 874 travées, 3 496 emplacements, 400 SKU, 300 commandes",
+            "Montée en charge : 1 748 travées double face, 6 992 emplacements, 400 SKU, 300 commandes",
             "Flotte étendue de 6 chariots 1B et 3 chariots 5",
         ),
+        dock_rec_m=4.0,
+        dock_exp_m=30.0,
+        work_width_m=79.2,
+        dock_lanes=10,
+        dock_lane_width_m=7.2,
+        charging_bays=9,
     ),
     _SiteSpec(
         site_id="test-stock",
         name="Test · Limites de stock",
-        length_m=60.0,
-        width_m=16.0,
+        length_m=72.0,
+        width_m=29.0,
         height_m=8.0,
         template="complet",
         bands=4,
@@ -315,14 +340,20 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
             "TST-00043 et TST-00044 : N0 presque vides (quantités 1 et 2)",
             "TST-00045 : réserve saturée (3 travées pleines + 4 palettes en réception)",
             "TST-00046 : N0 vide avec stock uniquement en réception (shortage)",
-            "Dernier quart de stock-4 laissé non affecté",
+            "Dernier quart de stock-4-haut laissé non affecté",
         ),
+        dock_rec_m=3.6,
+        dock_exp_m=19.0,
+        work_width_m=18.0,
+        dock_lanes=4,
+        dock_lane_width_m=4.0,
+        charging_bays=2,
     ),
     _SiteSpec(
         site_id="test-commandes",
         name="Test · Commandes limites",
-        length_m=60.0,
-        width_m=16.0,
+        length_m=72.0,
+        width_m=29.0,
         height_m=8.0,
         template="complet",
         bands=4,
@@ -340,6 +371,12 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
             "États mixtes : a_preparer, en_preparation partielle, expediee et annulee",
             "Rejets API vérifiés (SKU inconnu, doublon, quantité 0, lignes vides, ID dupliqué)",
         ),
+        dock_rec_m=3.6,
+        dock_exp_m=19.0,
+        work_width_m=18.0,
+        dock_lanes=4,
+        dock_lane_width_m=4.0,
+        charging_bays=3,
     ),
     _SiteSpec(
         site_id="test-vierge",
@@ -370,7 +407,7 @@ _SITE_SPECS: tuple[_SiteSpec, ...] = (
         site_id="test-incomplet",
         name="Test · Plan incomplet",
         length_m=60.0,
-        width_m=16.0,
+        width_m=20.0,
         height_m=8.0,
         template="incomplet",
         bands=4,
@@ -495,59 +532,191 @@ def _build_geometry(
             {},
         )
 
-    length_m = spec.length_m
-    width_m = spec.width_m
-    dock = round(length_m * 0.1, 3)
-    zones: list[LayoutElement] = [
-        LayoutElement(
-            id="reception",
-            kind=LayoutKind.RECEIVING,
-            x_m=0.0,
-            y_m=1.0,
-            length_m=dock,
-            width_m=round(width_m - 2.0, 3),
-        )
-    ]
-    aisles: list[AisleDefinition] = []
-    if spec.template == "complet":
-        zones.extend(
-            [
-                LayoutElement(
-                    id="expedition",
-                    kind=LayoutKind.DISPATCH,
-                    x_m=round(length_m - dock, 3),
-                    y_m=1.0,
-                    length_m=dock,
-                    width_m=round(width_m - 2.0, 3),
-                ),
+    if spec.template == "incomplet":
+        length_m = spec.length_m
+        width_m = spec.width_m
+        dock = round(length_m * 0.1, 3)
+        zones: list[LayoutElement] = [
+            LayoutElement(
+                id="reception",
+                kind=LayoutKind.RECEIVING,
+                x_m=0.0,
+                y_m=1.0,
+                length_m=dock,
+                width_m=round(width_m - 2.0, 3),
+            )
+        ]
+        aisles: list[AisleDefinition] = []
+        row_start = round(dock + 2.3, 3)
+        row_length = round(length_m - 2.0 * dock - 4.6, 3)
+        aisle_start = round(dock + 2.0, 3)
+        aisle_end = round(length_m - dock - 2.0, 3)
+    else:
+        dock_rec = spec.dock_rec_m
+        dock_exp = spec.dock_exp_m
+        work_y0 = 1.0
+        work_w = spec.work_width_m
+        work_y1 = round(work_y0 + work_w, 3)
+        exp_x = round(spec.length_m - dock_exp - 1.0, 3)
+        axe_rec_x = round(dock_rec + 1.0, 3)
+        axe_exp_x = round(exp_x - 1.0, 3)
+        aisle_start = round(dock_rec + 2.0, 3)
+        aisle_end = round(exp_x - 2.0, 3)
+        row_start = round(aisle_start + 0.3, 3)
+        row_length = round(aisle_end - aisle_start - 0.6, 3)
+
+        zones = [
+            LayoutElement(
+                id="reception",
+                kind=LayoutKind.RECEIVING,
+                x_m=0.0,
+                y_m=work_y0,
+                length_m=dock_rec,
+                width_m=work_w,
+            ),
+            LayoutElement(
+                id="expedition",
+                kind=LayoutKind.DISPATCH,
+                x_m=exp_x,
+                y_m=work_y0,
+                length_m=dock_exp,
+                width_m=work_w,
+            ),
+        ]
+
+        if spec.dock_lanes > 0:
+            rec_lane_w = round(work_w / spec.dock_lanes, 3)
+            for idx in range(spec.dock_lanes):
+                y_val = round(work_y0 + idx * rec_lane_w, 3)
+                zones.append(
+                    LayoutElement(
+                        id=f"reception-{idx + 1}",
+                        kind=LayoutKind.DOCK_BAY,
+                        parent_id="reception",
+                        access_side=AccessSide.EAST,
+                        x_m=0.0,
+                        y_m=y_val,
+                        length_m=dock_rec,
+                        width_m=rec_lane_w,
+                    )
+                )
+
+            # Une ligne dédiée à la filmeuse alignée sur le même gabarit que les lignes du quai
+            total_exp_slots = spec.dock_lanes + 1
+            exp_lane_w = round(work_w / total_exp_slots, 3)
+            slot_ys = [
+                round(work_y0 + i * exp_lane_w, 3) for i in range(total_exp_slots)
+            ]
+            filmage_slot = (
+                2
+                if total_exp_slots == 6
+                else (total_exp_slots // 2 if total_exp_slots >= 5 else 1)
+            )
+            zones.append(
                 LayoutElement(
                     id="filmage",
                     kind=LayoutKind.WRAPPING,
-                    x_m=round(length_m - dock + 0.2, 3),
-                    y_m=round(width_m / 2.0 - 0.4, 3),
-                    length_m=0.8,
-                    width_m=0.8,
+                    x_m=round(exp_x + 0.08, 3),
+                    y_m=slot_ys[filmage_slot],
+                    length_m=round(dock_exp - 0.08, 3),
+                    width_m=exp_lane_w,
+                )
+            )
+            depot_slots = [i for i in range(total_exp_slots) if i != filmage_slot]
+            preferred_slot = (
+                depot_slots[-1] if len(depot_slots) <= 3 else depot_slots[-2]
+            )
+            ordered_ys = [
+                slot_ys[preferred_slot],
+                *(
+                    slot_ys[slot]
+                    for slot in reversed(depot_slots)
+                    if slot != preferred_slot
                 ),
             ]
-        )
-        for identifier, x_pos in (
-            ("axe-reception", round(dock + 1.0, 3)),
-            ("axe-expedition", round(length_m - dock - 1.0, 3)),
-        ):
-            aisles.append(
-                AisleDefinition(
-                    id=identifier,
-                    kind="main",
-                    start=Point(x_m=x_pos, y_m=1.0),
-                    end=Point(x_m=x_pos, y_m=round(width_m - 1.0, 3)),
-                    width_m=2.0,
+            for idx, y_val in enumerate(ordered_ys):
+                suffix = chr(ord("a") + idx)
+                zones.append(
+                    LayoutElement(
+                        id=f"depot-{suffix}",
+                        kind=LayoutKind.DOCK_BAY,
+                        parent_id="expedition",
+                        access_side=AccessSide.WEST,
+                        x_m=exp_x,
+                        y_m=y_val,
+                        length_m=dock_exp,
+                        width_m=exp_lane_w,
+                    )
+                )
+        else:
+            zones.append(
+                LayoutElement(
+                    id="filmage",
+                    kind=LayoutKind.WRAPPING,
+                    x_m=round(exp_x + 0.2, 3),
+                    y_m=6.5,
+                    length_m=0.85,
+                    width_m=0.9,
                 )
             )
 
-    row_start = round(dock + 2.3, 3)
-    row_length = round(length_m - 2.0 * dock - 4.6, 3)
-    aisle_start = round(dock + 2.0, 3)
-    aisle_end = round(length_m - dock - 2.0, 3)
+        if spec.charging_bays > 0:
+            bay_count = spec.charging_bays
+            bay_len = 4.0 if bay_count >= 4 else 5.0
+            bay_gap = 0.5 if bay_count >= 4 else 1.5
+            bay_w = 5.5 if spec.width_m <= 24.0 else 6.0
+            corridor = 3.0 if bay_count >= 6 else (1.5 if spec.bands >= 7 else 1.0)
+            charge_y = round(work_y1 + corridor, 3)
+            charge_h = round(bay_w + 1.5, 3)
+            total_bays_len = round(bay_count * bay_len + (bay_count - 1) * bay_gap, 3)
+            charge_len = round(max(dock_exp, total_bays_len + 2.0), 3)
+            charge_x = round(exp_x + dock_exp - charge_len, 3)
+            zones.append(
+                LayoutElement(
+                    id="borne-recharge",
+                    kind=LayoutKind.CHARGING,
+                    x_m=charge_x,
+                    y_m=charge_y,
+                    length_m=charge_len,
+                    width_m=charge_h,
+                )
+            )
+            first_bay_x = round(charge_x + (charge_len - total_bays_len) / 2.0, 3)
+            bay_xs = [
+                round(first_bay_x + idx * (bay_len + bay_gap), 3)
+                for idx in range(bay_count)
+            ]
+            for idx, bay_x in enumerate(reversed(bay_xs)):
+                suffix = chr(ord("a") + idx)
+                zones.append(
+                    LayoutElement(
+                        id=f"charge-{suffix}",
+                        kind=LayoutKind.CHARGING_BAY,
+                        parent_id="borne-recharge",
+                        access_side=AccessSide.SOUTH,
+                        x_m=bay_x,
+                        y_m=round(charge_y + 1.0, 3),
+                        length_m=bay_len,
+                        width_m=bay_w,
+                    )
+                )
+
+        aisles = [
+            AisleDefinition(
+                id="axe-reception",
+                kind="main",
+                start=Point(x_m=axe_rec_x, y_m=work_y0),
+                end=Point(x_m=axe_rec_x, y_m=work_y1),
+                width_m=2.0,
+            ),
+            AisleDefinition(
+                id="axe-expedition",
+                kind="main",
+                start=Point(x_m=axe_exp_x, y_m=work_y0),
+                end=Point(x_m=axe_exp_x, y_m=work_y1),
+                width_m=2.0,
+            ),
+        ]
     bays_per_row = int(row_length / 2.5)
     rack_params = RackParameters(
         orientation="x",
@@ -563,53 +732,144 @@ def _build_geometry(
     )
     rack_settings: dict[str, RackParameters] = {}
     for band in range(spec.bands):
-        base_y = round(1.5 + 3.0 * band, 3)
-        zone_id = f"stock-{band + 1}"
+        base_y = round(1.1 + 4.1 * band, 3)
+        band_num = band + 1
+        bas_id = f"stock-{band_num}-bas"
+        haut_id = f"stock-{band_num}-haut"
         zones.append(
             LayoutElement(
-                id=zone_id,
+                id=bas_id,
                 kind=LayoutKind.RACK_AREA,
                 x_m=row_start,
-                y_m=round(base_y + 2.05, 3),
+                y_m=base_y,
+                length_m=row_length,
+                width_m=0.9,
+            )
+        )
+        zones.append(
+            LayoutElement(
+                id=haut_id,
+                kind=LayoutKind.RACK_AREA,
+                x_m=row_start,
+                y_m=round(base_y + 3.0, 3),
                 length_m=row_length,
                 width_m=0.9,
             )
         )
         aisles.append(
             AisleDefinition(
-                id=f"allee-{band + 1}",
+                id=f"allee-{band_num}",
                 kind="internal",
-                start=Point(x_m=aisle_start, y_m=round(base_y + 0.9, 3)),
-                end=Point(x_m=aisle_end, y_m=round(base_y + 0.9, 3)),
+                start=Point(x_m=aisle_start, y_m=round(base_y + 1.95, 3)),
+                end=Point(x_m=aisle_end, y_m=round(base_y + 1.95, 3)),
                 width_m=1.8,
             )
         )
-        rack_settings[zone_id] = rack_params
+        rack_settings[bas_id] = rack_params
+        rack_settings[haut_id] = rack_params
 
     layout = SiteLayout(schema_version="1", site_id=site.id, elements=tuple(zones))
     patterns = calculate_racks(site, layout, rack_settings)
     aisle_plan = AislePlan(schema_version="1", site_id=site.id, aisles=tuple(aisles))
     bay_band_map: dict[str, int] = {}
     for pattern in patterns:
-        band_number = int(pattern.zone_id.removeprefix("stock-"))
+        band_number = int(pattern.zone_id.split("-")[1])
         for bay in pattern.bays:
             bay_band_map[bay.id] = band_number
     return layout, rack_settings, patterns, aisle_plan, bay_band_map
 
 
-def _build_vehicles(spec: _SiteSpec, aisle_plan: AislePlan) -> tuple[VehicleState, ...]:
+def _build_vehicles(
+    spec: _SiteSpec, aisle_plan: AislePlan, layout: SiteLayout
+) -> tuple[VehicleState, ...]:
     vehicles: list[VehicleState] = []
-    internal = [aisle for aisle in aisle_plan.aisles if aisle.kind == "internal"]
-    dock = round(spec.length_m * 0.1, 3)
+    charging_bays = sorted(
+        (
+            element
+            for element in layout.elements
+            if element.kind == LayoutKind.CHARGING_BAY
+        ),
+        key=lambda element: (element.x_m, element.id),
+    )
+    if len(charging_bays) >= spec.count_1b + spec.count_5:
+        # Placer les chariots 5 dans les places les plus à gauche (tête de file vers les axes)
+        # et les chariots 1B dans les places suivantes, tous stationnés nez vers le fond.
+        for idx in range(1, spec.count_1b + 1):
+            bay = charging_bays[spec.count_5 + idx - 1]
+            vehicles.append(
+                VehicleState(
+                    id=f"{spec.site_id}-1b-{idx:02d}",
+                    site_id=spec.site_id,
+                    model_id="jungheinrich-ece-225",
+                    category=VehicleCategory.CATEGORY_1B,
+                    pose=VehiclePose(
+                        x_m=round(bay.x_m + bay.length_m / 2.0, 3),
+                        y_m=round(bay.y_m + bay.width_m / 2.0, 3),
+                        heading_rad=access_heading(bay),
+                    ),
+                )
+            )
+        for idx in range(1, spec.count_5 + 1):
+            bay = charging_bays[idx - 1]
+            vehicles.append(
+                VehicleState(
+                    id=f"{spec.site_id}-5-{idx:02d}",
+                    site_id=spec.site_id,
+                    model_id="jungheinrich-etv-216",
+                    category=VehicleCategory.CATEGORY_5,
+                    pose=VehiclePose(
+                        x_m=round(bay.x_m + bay.length_m / 2.0, 3),
+                        y_m=round(bay.y_m + bay.width_m / 2.0, 3),
+                        heading_rad=access_heading(bay),
+                    ),
+                )
+            )
+        return tuple(vehicles)
+
+    internal = sorted(
+        (aisle for aisle in aisle_plan.aisles if aisle.kind == "internal"),
+        key=lambda aisle: (round(aisle.start.y_m, 3), aisle.id),
+    )
+    # Répartir les chariots 1B sur des allées de sens serpentin alternés (+X sur rang pair, -X sur rang impair),
+    # espacées d'au moins 3 rangées (9 m) lorsque la géométrie le permet.
+    selected_rows: list[tuple[int, AisleDefinition]] = []
+    if internal:
+        step = 3 if len(internal) >= 4 else 1
+        candidate_indices = list(range(0, len(internal), step))
+        selected_rows = [(row_idx, internal[row_idx]) for row_idx in candidate_indices]
+    main_axis_id = "axe-expedition" if spec.site_id == "test-grand" else "axe-reception"
+    main_axis = next(
+        (aisle for aisle in aisle_plan.aisles if aisle.id == main_axis_id),
+        None,
+    )
+    forklift_x = (
+        main_axis.start.x_m
+        if main_axis is not None
+        else round(spec.length_m * 0.1 + 1.0, 3)
+    )
 
     for idx in range(1, spec.count_1b + 1):
-        if internal:
-            aisle = internal[(idx - 1) % len(internal)]
-            lap = (idx - 1) // len(internal)
+        if selected_rows:
+            row_idx, aisle = selected_rows[(idx - 1) % len(selected_rows)]
+            lap = (idx - 1) // len(selected_rows)
+            eastbound = row_idx % 2 == 0
+            aisle_len = aisle.end.x_m - aisle.start.x_m
+            if eastbound:
+                if aisle_len > 40.0 and spec.template == "complet":
+                    x_pos = round(aisle.end.x_m - 22.0 - 3.5 * lap, 3)
+                else:
+                    x_pos = round(aisle.start.x_m + 1.5 + 3.5 * lap, 3)
+                heading = 0.0
+            else:
+                if aisle_len > 40.0 and spec.template == "complet":
+                    x_pos = round(aisle.start.x_m + 22.0 + 3.5 * lap, 3)
+                else:
+                    x_pos = round(aisle.end.x_m - 1.5 - 3.5 * lap, 3)
+                heading = math.pi
             pose = VehiclePose(
-                x_m=round(aisle.start.x_m + 1.5 + 3.0 * lap, 3),
+                x_m=x_pos,
                 y_m=round(aisle.start.y_m, 3),
-                heading_rad=0.0,
+                heading_rad=heading,
             )
         else:
             pose = VehiclePose(
@@ -635,9 +895,9 @@ def _build_vehicles(spec: _SiteSpec, aisle_plan: AislePlan) -> tuple[VehicleStat
                 model_id="jungheinrich-etv-216",
                 category=VehicleCategory.CATEGORY_5,
                 pose=VehiclePose(
-                    x_m=round(dock + 1.0, 3),
-                    y_m=round(2.0 + 2.0 * (idx - 1), 3),
-                    heading_rad=1.5708,
+                    x_m=round(forklift_x, 3),
+                    y_m=round(2.5 + 3.5 * (idx - 1), 3),
+                    heading_rad=math.pi / 2.0,
                 ),
             )
         )
@@ -715,7 +975,7 @@ def _populate_stock(
         pallets.append(pallet)
 
     if spec.site_id == "test-stock":
-        stock4 = next(p for p in patterns if p.zone_id == "stock-4")
+        stock4 = next(p for p in patterns if p.zone_id == "stock-4-haut")
         unassigned_count = max(1, int(len(stock4.bays) * 0.25))
         unassigned_ids = {bay.id for bay in stock4.bays[-unassigned_count:]}
 
@@ -904,7 +1164,7 @@ def _plan_orders(
             add(
                 stores[idx % len(stores)],
                 state,
-                make_lines(rng.randint(2, 3), 2, 10),
+                make_lines(rng.randint(2, 3), 2, 4),
                 idx,
             )
     elif spec.site_id == "test-standard":
@@ -1306,7 +1566,7 @@ def build_environments() -> EnvironmentDataset:
         layout, rack_settings, patterns, aisle_plan, bay_band_map = _build_geometry(
             spec, site
         )
-        vehicles = _build_vehicles(spec, aisle_plan)
+        vehicles = _build_vehicles(spec, aisle_plan, layout)
         assignments, mutable_pallets = _populate_stock(
             spec, site, patterns, rng, counters
         )

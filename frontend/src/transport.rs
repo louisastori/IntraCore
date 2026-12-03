@@ -11,7 +11,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::aisles::{AisleNetwork, AislePlan};
 use crate::domain::{SiteDefinition, WarehouseSnapshot};
-use crate::fleet_telemetry::FleetTelemetry;
+use crate::fleet_telemetry::{FleetTelemetry, TrafficReplay, TrafficScenarios};
 use crate::guided_site::{GuidedSitePreview, GuidedSiteRequest, GuidedSiteResult};
 use crate::layout::SiteLayout;
 use crate::orders::SiteOrders;
@@ -117,6 +117,28 @@ impl WarehouseClient {
         send_json(self.http.get(url), "La télémétrie de flotte est invalide.").await
     }
 
+    pub async fn fetch_traffic_scenarios(&self, site_id: &str) -> Result<TrafficScenarios, String> {
+        let url = self.sites_url(&[site_id, "simulation", "scenarios"])?;
+        send_json(
+            self.http.get(url),
+            "La liste des scénarios de trafic est invalide.",
+        )
+        .await
+    }
+
+    pub async fn replay_traffic(
+        &self,
+        site_id: &str,
+        scenario: &str,
+    ) -> Result<TrafficReplay, String> {
+        let url = self.sites_url(&[site_id, "simulation", "scenarios", scenario, "replay"])?;
+        send_json(
+            self.http.post(url).timeout(Duration::from_secs(15)),
+            "Le rejeu de trafic est invalide.",
+        )
+        .await
+    }
+
     pub async fn start_autopilot(
         &self,
         site_id: &str,
@@ -143,6 +165,38 @@ impl WarehouseClient {
                 .post(url)
                 .json(&serde_json::json!({ "session_id": session_id })),
             "Impossible de faire avancer la simulation.",
+        )
+        .await
+    }
+
+    pub async fn end_shift(
+        &self,
+        site_id: &str,
+        session_id: &str,
+    ) -> Result<FleetTelemetry, String> {
+        let url = self.sites_url(&[site_id, "simulation", "autopilot", "end-shift"])?;
+        send_json(
+            self.http
+                .post(url)
+                .timeout(Duration::from_secs(15))
+                .json(&serde_json::json!({"session_id": session_id})),
+            "Impossible de démarrer le retour à la recharge.",
+        )
+        .await
+    }
+
+    pub async fn release_charging(
+        &self,
+        site_id: &str,
+        session_id: &str,
+        vehicle_id: &str,
+    ) -> Result<FleetTelemetry, String> {
+        let url = self.sites_url(&[site_id, "simulation", "autopilot", "charging", "release"])?;
+        send_json(
+            self.http
+                .post(url)
+                .json(&serde_json::json!({"session_id": session_id, "vehicle_id": vehicle_id})),
+            "Impossible de libérer la place de recharge.",
         )
         .await
     }

@@ -11,6 +11,7 @@ from intracore.pallet_packing import MAX_ITEMS, Deck
 from intracore.rack_storage import rack_slots
 from intracore.robotic_arm import ArmModel, JointLimit, Point3
 from intracore.serpentine_navigation import SerpentineConfig
+from intracore.serpentine_patrol import serpentine_order
 from intracore.vehicle_kinematics import (
     KinematicGeometry,
     MotionCommand,
@@ -142,30 +143,24 @@ def default_twin_parameters(scenario: "TwinScenario") -> "TwinParameters":
     dispatch = _require_zone(
         scenario.layout.elements, LayoutKind.DISPATCH, "expédition"
     )
-    internal = sorted(
-        (
-            aisle.definition
-            for aisle in scenario.aisles.aisles
-            if aisle.definition.kind == "internal"
-        ),
-        key=lambda definition: definition.id,
-    )
+    by_id = {
+        aisle.definition.id: aisle.definition
+        for aisle in scenario.aisles.aisles
+        if aisle.definition.kind == "internal"
+    }
+    internal = [by_id[aisle_id] for aisle_id in serpentine_order(scenario.aisles)]
     if not internal:
         raise ValueError("Aucune allée interne n’est configurée sur ce site.")
     first = internal[0]
     if first.horizontal():
-        span = abs(first.end.x_m - first.start.x_m)
-        offset = min(0.5, span / 2)
         start_1b = Point(
-            x_m=round(min(first.start.x_m, first.end.x_m) + offset, 3),
+            x_m=round(min(first.start.x_m, first.end.x_m), 3),
             y_m=round(first.start.y_m, 3),
         )
     else:
-        span = abs(first.end.y_m - first.start.y_m)
-        offset = min(0.5, span / 2)
         start_1b = Point(
             x_m=round(first.start.x_m, 3),
-            y_m=round(min(first.start.y_m, first.end.y_m) + offset, 3),
+            y_m=round(min(first.start.y_m, first.end.y_m), 3),
         )
     return TwinParameters(
         arrivals=_default_arrivals(scenario),
@@ -214,7 +209,7 @@ def patrol_commands(
     dock = round(length_m * 0.1, 3)
     min_x = min(dock + 3.0, length_m * 0.25)
     max_x = max(length_m - dock - 3.5, length_m * 0.75)
-    min_y = min(2.0, width_m * 0.2)
+    min_y = min(2.5, width_m * 0.25)
     max_y = max(width_m - 3.0, width_m * 0.8)
 
     commands: dict[str, MotionCommand] = {}
@@ -236,9 +231,9 @@ def patrol_commands(
                 direction = 1.0 if sin(heading) >= 0 else -1.0
         directions[vehicle.id] = direction
         if vehicle.category == VehicleCategory.CATEGORY_1B:
-            speed = 1.2 if direction > 0 else -0.9
+            # Un chariot 1B ne recule jamais en allée : repli marche avant uniquement.
             commands[vehicle.id] = MotionCommand(
-                speed_m_s=speed, steering_rad=0.0, load="laden"
+                speed_m_s=1.2, steering_rad=0.0, load="laden"
             )
         else:
             speed = 1.4 if direction > 0 else -1.1

@@ -5,15 +5,16 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, Field
 
-from intracore.aisles import Bounds
+from intracore.aisles import AisleNetwork, Bounds
 from intracore.collision_detection import (
     CollisionEvent,
     convex_contact,
     detect_collisions,
 )
 from intracore.deadlock_management import resolve_deadlocks
-from intracore.domain import SiteDefinition, VehiclePose
+from intracore.domain import SiteDefinition, VehicleCategory, VehiclePose
 from intracore.forklift_priority import MoveProposal, arbitrate
+from intracore.serpentine_patrol import violates_serpentine
 from intracore.simulation_clock import SimulationEngine, SimulationFrame
 from intracore.swept_envelope import swept_envelope
 from intracore.traffic_reservations import ReservationBook, TimedOccupancy
@@ -50,12 +51,15 @@ class TrafficController:
         site: SiteDefinition,
         obstacles: Mapping[str, Bounds],
         profiles: Mapping[str, VehicleKinematics],
+        *,
+        network: AisleNetwork | None = None,
     ) -> None:
         self._building = Bounds.rectangle(
             0, 0, site.dimensions.length_m, site.dimensions.width_m
         )
         self._obstacles = dict(obstacles)
         self._profiles = dict(profiles)
+        self._network = network
         self._book = ReservationBook()
         origin = VehiclePose(x_m=0, y_m=0, heading_rad=0)
         self.radii_m = {
@@ -99,6 +103,7 @@ class TrafficController:
             for vehicle_id, vehicle in vehicles.items()
         }
         proposals, paths = [], {}
+        serpentine_violations: list[str] = []
         for vehicle_id, command in sorted(moving.items()):
             vehicle = vehicles[vehicle_id]
             profile = self._profiles[vehicle_id]
@@ -106,6 +111,14 @@ class TrafficController:
                 profile.advance(vehicle.pose, command, duration_s * index / segments)
                 for index in range(segments + 1)
             )
+            if (
+                vehicle.category == VehicleCategory.CATEGORY_1B
+                and self._network is not None
+                and violates_serpentine(poses, self._network)
+            ):
+                paths[vehicle_id] = tuple((pose.x_m, pose.y_m) for pose in poses)
+                serpentine_violations.append(vehicle_id)
+                continue
             # The reference axle follows an arc. Include its error relative to each chord.
             travel = abs(command.speed_m_s) * duration_s
             arc_error = (travel / segments) * (turning[vehicle_id] / segments) / 8
@@ -149,7 +162,16 @@ class TrafficController:
         )
         snapshot = candidate.snapshot.model_copy(update={"vehicles": actual})
         updated = candidate.model_copy(update={"snapshot": snapshot})
-        alerts: list[TrafficAlert] = []
+        alerts: list[TrafficAlert] = [
+            TrafficAlert(
+                vehicle_id=vehicle_id,
+                message=(
+                    "Contre-sens interdit en allée interne pour un chariot 1B "
+                    "(navigation en serpentin)."
+                ),
+            )
+            for vehicle_id in serpentine_violations
+        ]
         for decision in decisions:
             for kind, obstruction in dict.fromkeys(
                 (item.kind, item.other_id) for item in decision.collisions

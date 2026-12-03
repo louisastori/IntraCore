@@ -44,7 +44,7 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_window_discards_its_response() {
+    fn leaving_the_report_discards_its_response() {
         let mut workspace = ValidationWorkspace::default();
         let old = workspace.begin("site-a");
         workspace.close();
@@ -52,7 +52,7 @@ mod tests {
         assert!(workspace.active.is_none());
     }
 }
-use eframe::egui::{self, Color32, Context, Ui};
+use eframe::egui::{self, Color32, Ui};
 
 use crate::validation::{Severity, ValidationReport};
 
@@ -103,10 +103,6 @@ impl ValidationWorkspace {
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.active.is_some()
-    }
-
     pub fn close(&mut self) {
         self.active = None;
     }
@@ -125,33 +121,18 @@ impl ValidationWorkspace {
         };
     }
 
-    pub fn show(&mut self, context: &Context) {
-        let Some(window) = &mut self.active else {
+    pub fn show(&self, ui: &mut Ui) {
+        let Some(window) = &self.active else {
             return;
         };
-        let mut open = true;
-        let mut close = false;
-        egui::Window::new("Vérification du plan")
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(430.0)
-            .show(context, |ui| {
-                ui.label(&window.request.site_id);
-                ui.separator();
-                match &window.state {
-                    ReportState::Loading => {
-                        ui.label("Analyse de la géométrie…");
-                    }
-                    ReportState::Ready(report) => show_diagnostics(ui, report),
-                    ReportState::Failed(error) => {
-                        ui.colored_label(Color32::LIGHT_RED, error);
-                    }
-                }
-                ui.separator();
-                close = ui.button("Fermer").clicked();
-            });
-        if !open || close {
-            self.close();
+        match &window.state {
+            ReportState::Loading => {
+                ui.label("Analyse de la géométrie…");
+            }
+            ReportState::Ready(report) => show_diagnostics(ui, report),
+            ReportState::Failed(error) => {
+                ui.colored_label(Color32::LIGHT_RED, error);
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, Context, DragValue, Ui};
+use eframe::egui::{self, DragValue, Ui};
 
 use crate::domain::{SiteDefinition, SiteDimensions};
 use crate::guided_site::{GuidedSitePreview, GuidedSiteRequest, SiteTemplate};
@@ -22,6 +22,7 @@ enum Mode {
 
 pub struct SiteEditor {
     mode: Mode,
+    original: Option<SiteDefinition>,
     busy: bool,
     error: Option<String>,
     cancelled: bool,
@@ -128,11 +129,55 @@ impl SiteEditor {
     }
 
     fn new(mode: Mode) -> Self {
+        let original = match &mode {
+            Mode::Edit(site) => Some(site.clone()),
+            Mode::Create(_) => None,
+        };
         Self {
             mode,
+            original,
             busy: false,
             error: None,
             cancelled: false,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        match &self.mode {
+            Mode::Edit(site) => self.original.as_ref() != Some(site),
+            Mode::Create(draft) => {
+                draft.template != SiteTemplate::Warehouse
+                    || [&draft.name, &draft.length, &draft.width, &draft.height]
+                        .iter()
+                        .any(|field| !field.is_empty())
+            }
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn save(&mut self) -> Option<SiteEditAction> {
+        let action = match &self.mode {
+            Mode::Edit(site) => Ok(SiteEditAction::Save(SiteCommand::Update(site.clone()))),
+            Mode::Create(draft)
+                if draft.template == SiteTemplate::Blank || draft.preview.is_some() =>
+            {
+                draft.request().map(SiteEditAction::Create)
+            }
+            Mode::Create(_) => Err("Affiche l’aperçu du plan type avant de créer le site.".into()),
+        };
+        match action {
+            Ok(action) => {
+                self.busy = true;
+                self.error = None;
+                Some(action)
+            }
+            Err(error) => {
+                self.show_failure(error);
+                None
+            }
         }
     }
 
@@ -153,82 +198,67 @@ impl SiteEditor {
         }
     }
 
-    pub fn cancelled(&self) -> bool {
-        self.cancelled
+    pub fn cancelled(&mut self) -> bool {
+        std::mem::take(&mut self.cancelled)
     }
 
-    pub fn show(&mut self, context: &Context) -> Option<SiteEditAction> {
-        let title = match self.mode {
-            Mode::Create(_) => "Créer un site",
-            Mode::Edit(_) => "Modifier le site",
-        };
+    pub fn show(&mut self, ui: &mut Ui) -> Option<SiteEditAction> {
         let mut action = None;
-        egui::Window::new(title)
-            .collapsible(false)
-            .default_width(510.0)
-            .min_width(400.0)
-            .show(context, |ui| {
-                ui.add_enabled_ui(!self.busy, |ui| match &mut self.mode {
-                    Mode::Create(draft) => {
-                        if draft.form(ui) {
-                            self.error = None;
-                        }
-                        if let Some(preview) = &draft.preview {
-                            view::guided_preview(ui, preview);
-                        }
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            let preview = ui.button("Aperçu").clicked();
-                            let ready =
-                                draft.template == SiteTemplate::Blank || draft.preview.is_some();
-                            let create = ui
-                                .add_enabled(ready, egui::Button::new("Créer le site"))
-                                .clicked();
-                            if preview || create {
-                                match draft.request() {
-                                    Ok(request) => {
-                                        self.error = None;
-                                        action = Some(if create {
-                                            SiteEditAction::Create(request)
-                                        } else {
-                                            SiteEditAction::Preview(request)
-                                        });
-                                    }
-                                    Err(error) => self.error = Some(error),
-                                }
-                            }
-                            if ui.button("Annuler").clicked() {
-                                self.cancelled = true;
-                            }
-                        });
-                    }
-                    Mode::Edit(site) => {
-                        let name = ui.label("Nom du site");
-                        ui.text_edit_singleline(&mut site.name).labelled_by(name.id);
-                        ui.add_space(8.0);
-                        dimension(ui, "Longueur", &mut site.dimensions.length_m);
-                        dimension(ui, "Largeur", &mut site.dimensions.width_m);
-                        dimension(ui, "Hauteur", &mut site.dimensions.height_m);
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Enregistrer").clicked() {
+        let mut save = false;
+        ui.add_enabled_ui(!self.busy, |ui| match &mut self.mode {
+            Mode::Create(draft) => {
+                if draft.form(ui) {
+                    self.error = None;
+                }
+                if let Some(preview) = &draft.preview {
+                    view::guided_preview(ui, preview);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let preview = ui.button("Aperçu").clicked();
+                    let ready = draft.template == SiteTemplate::Blank || draft.preview.is_some();
+                    save = ui
+                        .add_enabled(ready, egui::Button::new("Créer le site"))
+                        .clicked();
+                    if preview {
+                        match draft.request() {
+                            Ok(request) => {
                                 self.error = None;
-                                action =
-                                    Some(SiteEditAction::Save(SiteCommand::Update(site.clone())));
+                                action = Some(SiteEditAction::Preview(request));
                             }
-                            if ui.button("Annuler").clicked() {
-                                self.cancelled = true;
-                            }
-                        });
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                    if ui.button("Annuler").clicked() {
+                        self.cancelled = true;
                     }
                 });
-                if self.busy {
-                    ui.label("Opération en cours…");
-                }
-                if let Some(error) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
-                }
-            });
+            }
+            Mode::Edit(site) => {
+                let name = ui.label("Nom du site");
+                ui.text_edit_singleline(&mut site.name).labelled_by(name.id);
+                ui.add_space(8.0);
+                dimension(ui, "Longueur", &mut site.dimensions.length_m);
+                dimension(ui, "Largeur", &mut site.dimensions.width_m);
+                dimension(ui, "Hauteur", &mut site.dimensions.height_m);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    save = ui.button("Enregistrer").clicked();
+                    if ui.button("Annuler").clicked() {
+                        self.cancelled = true;
+                    }
+                });
+            }
+        });
+        if self.busy {
+            ui.label("Opération en cours…");
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
+        }
+        if save {
+            return self.save();
+        }
         self.busy |= action.is_some();
         action
     }

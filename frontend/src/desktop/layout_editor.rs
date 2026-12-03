@@ -1,21 +1,26 @@
 use eframe::egui::{
-    self, Align2, Color32, Context, DragValue, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Ui, Vec2,
+    self, Align2, Color32, DragValue, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::aisles::{AisleKind, AisleNetwork};
 use crate::domain::SiteDefinition;
-use crate::layout::{LayoutElement, LayoutKind, SiteLayout};
+use crate::layout::{AccessSide, LayoutElement, LayoutKind, SiteLayout};
 
 use super::plan_canvas::PlanProjection;
-use super::view::{AISLE_FILL, ALERT_RED, LOGISTICS_BLUE, MAIN_RED, RACK_GREEN};
+use super::view::{
+    AISLE_FILL, ALERT_RED, CHARGE_TEAL, LOGISTICS_BLUE, MAIN_RED, RACK_GREEN, paint_bay,
+    paint_wrapping,
+};
 
-const KINDS: [LayoutKind; 5] = [
+const KINDS: [LayoutKind; 8] = [
     LayoutKind::Receiving,
     LayoutKind::Dispatch,
     LayoutKind::RackArea,
     LayoutKind::Obstacle,
     LayoutKind::Wrapping,
+    LayoutKind::Charging,
+    LayoutKind::ChargingBay,
+    LayoutKind::DockBay,
 ];
 const MOVEMENT_M: f64 = 0.1;
 const HANDLE_SIZE: f32 = 12.0;
@@ -66,71 +71,64 @@ impl LayoutEditor {
         self.error = Some(message);
     }
 
+    pub fn save(&mut self) -> SiteLayout {
+        self.saving = true;
+        self.error = None;
+        self.draft.clone()
+    }
+
     pub fn show(
         &mut self,
-        context: &Context,
+        ui: &mut Ui,
         site: &SiteDefinition,
         aisles: Option<&AisleNetwork>,
     ) -> Option<LayoutAction> {
         let mut action = None;
-        egui::Window::new(format!("Plan de {}", site.name))
-            .id(egui::Id::unique("layout_editor"))
-            .default_width(660.0)
-            .min_width(420.0)
-            .collapsible(false)
-            .vscroll(true)
-            .show(context, |ui| {
-                ui.add_enabled_ui(!self.saving, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .selectable_label(self.tool.is_none(), "Sélectionner")
-                            .clicked()
-                        {
-                            self.tool = None;
-                            self.placement_warning = None;
-                        }
-                        for kind in KINDS {
-                            if ui
-                                .selectable_label(self.tool == Some(kind), kind.label())
-                                .clicked()
-                            {
-                                self.tool = Some(kind);
-                                self.placement_warning = None;
-                            }
-                        }
-                    });
-                    if self.tool.is_some() {
-                        ui.label("Trace un rectangle sur le plan.");
-                    } else {
-                        ui.label("Sélectionne une zone pour la déplacer ou tirer son coin.");
-                    }
-                    self.canvas(ui, site, aisles);
-                    self.selection_controls(
-                        ui,
-                        [site.dimensions.length_m, site.dimensions.width_m],
-                    );
-                    if let Some(message) = self.placement_warning {
-                        ui.colored_label(ALERT_RED, message);
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Enregistrer le plan").clicked() {
-                            self.saving = true;
-                            self.error = None;
-                            action = Some(LayoutAction::Save(self.draft.clone()));
-                        }
-                        if ui.button("Annuler").clicked() {
-                            action = Some(LayoutAction::Cancel);
-                        }
-                    });
-                });
-                if self.saving {
-                    ui.label("Enregistrement…");
+        ui.add_enabled_ui(!self.saving, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(self.tool.is_none(), "Sélectionner")
+                    .clicked()
+                {
+                    self.tool = None;
+                    self.placement_warning = None;
                 }
-                if let Some(error) = &self.error {
-                    ui.colored_label(ALERT_RED, error);
+                for kind in KINDS {
+                    if ui
+                        .selectable_label(self.tool == Some(kind), kind.label())
+                        .clicked()
+                    {
+                        self.tool = Some(kind);
+                        self.placement_warning = None;
+                    }
                 }
             });
+            if self.tool.is_some() {
+                ui.label("Trace un rectangle sur le plan.");
+            } else {
+                ui.label("Sélectionne une zone pour la déplacer ou tirer son coin.");
+            }
+            self.canvas(ui, site, aisles);
+            self.selection_controls(ui, [site.dimensions.length_m, site.dimensions.width_m]);
+            if let Some(message) = self.placement_warning {
+                ui.colored_label(ALERT_RED, message);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Enregistrer le plan").clicked() {
+                    action = Some(LayoutAction::Save(self.save()));
+                }
+                if ui.button("Annuler").clicked() {
+                    action = Some(LayoutAction::Cancel);
+                }
+            });
+        });
+        if self.saving {
+            ui.label("Enregistrement…");
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ALERT_RED, error);
+        }
         action
     }
 
@@ -143,13 +141,25 @@ impl LayoutEditor {
         let Some(id) = self.selected.as_deref() else {
             return;
         };
-        self.placement_warning =
-            placement_issue(&self.draft.elements, &candidate, Some(id), limits);
-        if self.placement_warning.is_none()
-            && let Some(zone) = self.draft.elements.iter_mut().find(|zone| zone.id == id)
-        {
-            self.selected = Some(candidate.id.clone());
-            *zone = candidate;
+        let Some(old) = self.selected_zone() else {
+            return;
+        };
+        let mut elements = self.draft.elements.clone();
+        for zone in &mut elements {
+            if zone.id == id {
+                *zone = candidate.clone();
+            } else if zone.parent_id.as_deref() == Some(id) {
+                zone.x_m += candidate.x_m - old.x_m;
+                zone.y_m += candidate.y_m - old.y_m;
+                zone.parent_id = Some(candidate.id.clone());
+            }
+        }
+        self.placement_warning = elements
+            .iter()
+            .find_map(|zone| placement_issue(&elements, zone, Some(&zone.id), limits));
+        if self.placement_warning.is_none() {
+            self.selected = Some(candidate.id);
+            self.draft.elements = elements;
         }
     }
 
@@ -162,7 +172,7 @@ impl LayoutEditor {
     }
 
     fn add_zone(&mut self, kind: LayoutKind, start: [f64; 2], end: [f64; 2], limits: [f64; 2]) {
-        let mut candidate = drawn_zone(kind, start, end);
+        let mut candidate = self.draw_candidate(kind, start, end);
         self.placement_warning = placement_issue(&self.draft.elements, &candidate, None, limits);
         if self.placement_warning.is_some() {
             return;
@@ -179,6 +189,20 @@ impl LayoutEditor {
         self.tool = None;
     }
 
+    fn draw_candidate(&self, kind: LayoutKind, start: [f64; 2], end: [f64; 2]) -> LayoutElement {
+        let mut zone = drawn_zone(kind, start, end);
+        if kind.is_bay() {
+            zone.parent_id = self
+                .draft
+                .elements
+                .iter()
+                .find(|parent| kind.parent_kind(parent.kind) && parent.contains(&zone))
+                .map(|parent| parent.id.clone());
+            zone.access_side = Some(AccessSide::West);
+        }
+        zone
+    }
+
     fn select_zone(&mut self, projection: PlanProjection, pointer: Pos2) {
         self.placement_warning = None;
         self.selected = self
@@ -186,7 +210,15 @@ impl LayoutEditor {
             .elements
             .iter()
             .rev()
+            .filter(|zone| zone.kind.is_bay())
             .find(|zone| zone_rect(projection, zone).contains(pointer))
+            .or_else(|| {
+                self.draft
+                    .elements
+                    .iter()
+                    .rev()
+                    .find(|zone| zone_rect(projection, zone).contains(pointer))
+            })
             .map(|zone| zone.id.clone());
     }
 
@@ -225,7 +257,8 @@ impl LayoutEditor {
         match &mut self.gesture {
             Some(Gesture::Draw { start, end, kind }) => {
                 *end = projection.screen([x, y]);
-                let candidate = drawn_zone(*kind, projection.metric(*start), [x, y]);
+                let values = (*kind, projection.metric(*start));
+                let candidate = self.draw_candidate(values.0, values.1, [x, y]);
                 if candidate.length_m > 0.0 && candidate.width_m > 0.0 {
                     self.placement_warning =
                         placement_issue(&self.draft.elements, &candidate, None, limits);
@@ -345,35 +378,49 @@ impl LayoutEditor {
             }
         }
         let clipped = painter.with_clip_rect(projection.bounds);
-        for zone in &self.draft.elements {
+        for zone in self
+            .draft
+            .elements
+            .iter()
+            .filter(|zone| !zone.kind.is_bay())
+            .chain(self.draft.elements.iter().filter(|zone| zone.kind.is_bay()))
+        {
             let rect = zone_rect(projection, zone);
             if !rect.is_finite() || !rect.is_positive() {
                 continue;
             }
             let color = match zone.kind {
-                LayoutKind::Receiving | LayoutKind::Dispatch | LayoutKind::Wrapping => {
-                    LOGISTICS_BLUE
-                }
+                LayoutKind::Receiving | LayoutKind::Dispatch => LOGISTICS_BLUE,
                 LayoutKind::RackArea => RACK_GREEN,
                 LayoutKind::Obstacle => ALERT_RED,
+                LayoutKind::Charging | LayoutKind::ChargingBay => CHARGE_TEAL,
+                LayoutKind::DockBay | LayoutKind::Wrapping => Color32::WHITE,
             };
             let selected = self.selected.as_deref() == Some(&zone.id);
-            clipped.rect_filled(rect, 0.0, color.gamma_multiply(0.28));
-            clipped.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new(if selected { 2.0 } else { 1.0 }, color),
-                StrokeKind::Inside,
-            );
-            if zone.kind == LayoutKind::Wrapping || rect.width() >= 48.0 && rect.height() >= 16.0 {
+            if zone.kind.is_bay() {
+                paint_bay(&clipped, rect, zone);
+            } else if zone.kind == LayoutKind::Wrapping {
+                paint_wrapping(&clipped, rect);
+            } else {
+                clipped.rect_filled(rect, 0.0, color.gamma_multiply(0.28));
+            }
+            if selected || (!zone.kind.is_bay() && zone.kind != LayoutKind::Wrapping) {
+                clipped.rect_stroke(
+                    rect,
+                    0.0,
+                    Stroke::new(if selected { 2.0 } else { 1.0 }, color),
+                    StrokeKind::Inside,
+                );
+            }
+            if !zone.kind.is_bay()
+                && zone.kind != LayoutKind::Wrapping
+                && rect.width() >= 48.0
+                && rect.height() >= 16.0
+            {
                 clipped.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    if zone.kind == LayoutKind::Wrapping {
-                        "×"
-                    } else {
-                        zone.kind.label()
-                    },
+                    zone.kind.label(),
                     FontId::proportional(11.0),
                     color,
                 );
@@ -422,7 +469,9 @@ impl LayoutEditor {
             if ui.button("Retirer la zone").clicked()
                 && let Some(id) = self.selected.take()
             {
-                self.draft.elements.retain(|zone| zone.id != id);
+                self.draft
+                    .elements
+                    .retain(|zone| zone.id != id && zone.parent_id.as_deref() != Some(&id));
                 self.placement_warning = None;
             }
         });
@@ -431,13 +480,27 @@ impl LayoutEditor {
                 coordinate(ui, "Longueur", &mut zone.length_m);
                 coordinate(ui, "Largeur", &mut zone.width_m);
             });
+            if zone.kind.is_bay() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Accès");
+                    for side in [
+                        AccessSide::West,
+                        AccessSide::East,
+                        AccessSide::South,
+                        AccessSide::North,
+                    ] {
+                        ui.selectable_value(&mut zone.access_side, Some(side), side.label());
+                    }
+                });
+            }
             egui::CollapsingHeader::new("Réglages avancés").show(ui, |ui| {
                 let label = ui.label("Identifiant de la zone");
                 ui.text_edit_singleline(&mut zone.id).labelled_by(label.id);
                 egui::ComboBox::from_id_salt("zone_type")
                     .selected_text(zone.kind.label())
                     .show_ui(ui, |ui| {
-                        for kind in KINDS {
+                        let is_bay = zone.kind.is_bay();
+                        for kind in KINDS.into_iter().filter(|kind| !kind.is_bay() && !is_bay) {
                             ui.selectable_value(&mut zone.kind, kind, kind.label());
                         }
                     });
@@ -459,6 +522,8 @@ fn drawn_zone(kind: LayoutKind, start: [f64; 2], end: [f64; 2]) -> LayoutElement
         y_m: start[1].min(end[1]),
         length_m: (start[0] - end[0]).abs(),
         width_m: (start[1] - end[1]).abs(),
+        parent_id: None,
+        access_side: None,
     }
 }
 
@@ -470,6 +535,9 @@ fn placement_issue(
 ) -> Option<&'static str> {
     if !candidate.fits_in(limits) {
         return Some("La zone doit tenir dans le bâtiment et avoir des dimensions positives.");
+    }
+    if candidate.kind.is_bay() && !zones.iter().any(|zone| zone.supports(candidate)) {
+        return Some("L’emplacement doit tenir dans un quai ou une zone de recharge compatible.");
     }
     if zones
         .iter()
@@ -499,6 +567,22 @@ fn coordinate(ui: &mut Ui, label: &str, value: &mut f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawing_a_bay_attaches_it_and_parent_movement_keeps_the_offset() {
+        let plan = serde_json::from_value(serde_json::json!({"schema_version":"1", "site_id":"test", "elements":[
+            {"id":"quai", "kind":"dispatch", "x_m":4.0, "y_m":2.0, "length_m":6.0, "width_m":5.0}
+        ]})).unwrap();
+        let mut editor = LayoutEditor::new(plan);
+        editor.add_zone(LayoutKind::DockBay, [5.0, 3.0], [8.0, 4.5], [20.0, 12.0]);
+        let bay = editor.selected_zone().unwrap();
+        assert_eq!(bay.parent_id.as_deref(), Some("quai"));
+        assert_eq!(bay.access_side, Some(AccessSide::West));
+        editor.selected = Some("quai".into());
+        editor.move_selected([6.0, 3.0], [20.0, 12.0]);
+        assert_eq!(editor.draft.elements[1].x_m, 7.0);
+        assert_eq!(editor.draft.elements[1].y_m, 4.0);
+    }
     use crate::domain::SchemaVersion;
 
     #[test]
@@ -510,6 +594,8 @@ mod tests {
             y_m: 1.0,
             length_m: 3.0,
             width_m: 2.0,
+            parent_id: None,
+            access_side: None,
         };
         let mut editor = LayoutEditor::new(SiteLayout {
             schema_version: SchemaVersion::V1,

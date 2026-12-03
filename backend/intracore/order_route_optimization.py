@@ -14,7 +14,13 @@ from intracore.aisles import Aisle, AisleNetwork, Lane
 from intracore.aisles import Point as MetricPoint
 from intracore.domain import Identifier, SiteDefinition
 from intracore.mobile_arm_coordination import adjacent_lane
-from intracore.navigation_graph import NavEdge, Point, build_navigation_graph
+from intracore.navigation_graph import (
+    NavEdge,
+    NavigationGraph,
+    NavNode,
+    Point,
+    build_navigation_graph,
+)
 from intracore.pallet_inventory import Pallet, PalletInventory
 from intracore.pallet_packing import (
     MAX_ITEMS,
@@ -105,6 +111,55 @@ def _distance(path: tuple[NavEdge, ...]) -> float:
     return fsum(edge.length_m for edge in path)
 
 
+def _with_forward_lane_changes(
+    network: AisleNetwork,
+    graph: NavigationGraph,
+    policy: SerpentineNavigation,
+) -> NavigationGraph:
+    """Autorise le changement de voie en marche avant dans une même allée interne."""
+    by_lane: dict[str, list[NavNode]] = defaultdict(list)
+    for node in graph.nodes:
+        by_lane[node.lane_id].append(node)
+
+    extra: list[NavEdge] = []
+    for aisle in network.aisles:
+        direction = policy.directions.get(aisle.definition.id)
+        if direction is None:
+            continue
+        axis = 0 if aisle.definition.horizontal() else 1
+        low_nodes = sorted(
+            by_lane.get(aisle.lanes[0].id, ()), key=lambda node: node.position[axis]
+        )
+        high_nodes = sorted(
+            by_lane.get(aisle.lanes[1].id, ()), key=lambda node: node.position[axis]
+        )
+        for src_list, dst_list in ((low_nodes, high_nodes), (high_nodes, low_nodes)):
+            for src in src_list:
+                for dst in dst_list:
+                    if direction * (dst.position[axis] - src.position[axis]) > 0:
+                        extra.append(
+                            NavEdge(
+                                source=src.id,
+                                target=dst.id,
+                                kind="lane",
+                                points=(src.position, dst.position),
+                                length_m=dist(src.position, dst.position),
+                            )
+                        )
+    if not extra:
+        return graph
+    return NavigationGraph(
+        site_id=graph.site_id,
+        nodes=graph.nodes,
+        edges=tuple(
+            sorted(
+                (*graph.edges, *extra),
+                key=lambda edge: (edge.source, edge.target, edge.kind),
+            )
+        ),
+    )
+
+
 def optimize_order(
     order: StoreOrder,
     inventory: PalletInventory,
@@ -152,6 +207,7 @@ def optimize_order(
 
     graph = build_navigation_graph(network, points)
     policy = SerpentineNavigation(network, graph, settings.serpentine)
+    graph = _with_forward_lane_changes(network, graph, policy)
     nodes = {(node.lane_id, node.position): node.id for node in graph.nodes}
     current = nodes[start.lane_id, start.point]
     paths: list[NavEdge] = []

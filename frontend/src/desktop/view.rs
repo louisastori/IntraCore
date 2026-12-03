@@ -5,13 +5,13 @@ use eframe::egui::{
 
 use crate::aisles::{AisleKind, AisleNetwork};
 use crate::domain::{SiteDefinition, VehicleCategory, VehicleState};
-use crate::fleet_telemetry::FleetTelemetry;
+use crate::fleet_telemetry::{DestinationState, FleetTelemetry};
 use crate::guided_site::GuidedSitePreview;
-use crate::layout::{LayoutKind, SiteLayout};
+use crate::layout::{AccessSide, LayoutElement, LayoutKind, SiteLayout};
 use crate::racks::RackPattern;
 
 use super::catalog_panel::CatalogOperation;
-use super::editor::SiteEditor;
+use super::navigation::{Destination, Page};
 use super::plan_canvas::PlanProjection;
 use super::supervision_monitor::{SupervisionAction, SupervisionMonitor};
 use super::{ConnectionStatus, DesktopState, Source};
@@ -26,6 +26,7 @@ const CYAN: Color32 = Color32::from_rgb(76, 215, 246);
 const AMBER: Color32 = Color32::from_rgb(255, 185, 95);
 pub(super) const LOGISTICS_BLUE: Color32 = Color32::from_rgb(112, 173, 248);
 pub(super) const RACK_GREEN: Color32 = Color32::from_rgb(121, 205, 150);
+pub(super) const CHARGE_TEAL: Color32 = Color32::from_rgb(73, 218, 197);
 pub(super) const MAIN_RED: Color32 = Color32::from_rgb(225, 105, 109);
 pub(super) const AISLE_FILL: Color32 = Color32::from_rgb(43, 48, 57);
 const PICKER_YELLOW: Color32 = Color32::from_rgb(255, 221, 88);
@@ -48,74 +49,72 @@ fn panel(fill: Color32) -> Frame {
 
 pub struct LayoutView<'a> {
     pub plan: Option<&'a SiteLayout>,
-    pub editing: bool,
-    pub loading: bool,
-    pub error: Option<&'a str>,
     pub racks: &'a [RackPattern],
     pub preview: Option<&'a RackPattern>,
-    pub configuration_busy: bool,
     pub aisles: Option<&'a AisleNetwork>,
     pub supervisor: &'a SupervisionMonitor,
 }
 
 pub enum PlanAction {
-    EditLayout(String),
-    EditRacks,
-    ConfigureAisles,
-    ValidateSite(String),
+    Navigate(Destination),
     OpenCatalog(CatalogOperation),
-    ToggleSupervision,
     Supervision(SupervisionAction),
-    SimulateDemo,
 }
 
-pub fn show(
+pub struct Chrome<'a> {
+    pub page: Page,
+    pub locked: bool,
+    pub racks_available: bool,
+    pub supervisor: &'a SupervisionMonitor,
+}
+
+pub fn show_chrome(
     ui: &mut Ui,
     state: &mut DesktopState,
     connection: ConnectionStatus,
-    editor: &mut Option<SiteEditor>,
-    layout: LayoutView<'_>,
+    chrome: Chrome<'_>,
 ) -> Option<PlanAction> {
-    let mut site_to_open = None;
-    egui::Panel::top("workspace_header")
+    let mut action = egui::Panel::top("workspace_header")
         .frame(panel(SURFACE))
-        .show(ui, |ui| header(ui, state, connection));
+        .show(ui, |ui| header(ui, state, connection, chrome.locked))
+        .inner;
     egui::Panel::left("sites")
         .exact_size(224.0)
         .frame(panel(SURFACE))
         .show(ui, |ui| {
-            site_to_open = site_list(ui, state, connection, editor, &layout);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if let Some(destination) = site_list(ui, state, connection, &chrome) {
+                    action = Some(PlanAction::Navigate(destination));
+                }
+            });
         });
-    egui::Panel::right("inspector")
-        .exact_size(268.0)
-        .frame(panel(SURFACE))
-        .show(ui, |ui| {
-            let available = matches!(connection, ConnectionStatus::Available)
-                && editor.is_none()
-                && !layout.editing
-                && !layout.loading
-                && !layout.configuration_busy;
-            if let Some(operation) = inspector(ui, state, available, layout.supervisor) {
-                site_to_open = Some(PlanAction::OpenCatalog(operation));
-            }
-        });
-    egui::CentralPanel::default()
-        .frame(panel(BACKGROUND))
-        .show(ui, |ui| {
-            if let Some(action) = supervision(ui, state, connection, &layout)
-                && site_to_open.is_none()
-            {
-                site_to_open = Some(action);
-            }
-        });
-    site_to_open
+    if matches!(chrome.page, Page::Overview | Page::Supervision) {
+        egui::Panel::right("inspector")
+            .exact_size(224.0)
+            .frame(panel(SURFACE))
+            .show(ui, |ui| {
+                let available = matches!(connection, ConnectionStatus::Available) && !chrome.locked;
+                if let Some(operation) = inspector(ui, state, available, chrome.supervisor) {
+                    action = Some(PlanAction::OpenCatalog(operation));
+                }
+            });
+    }
+    action
 }
 
-fn header(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
+pub fn central_frame() -> Frame {
+    panel(BACKGROUND)
+}
+
+fn header(
+    ui: &mut Ui,
+    state: &DesktopState,
+    connection: ConnectionStatus,
+    locked: bool,
+) -> Option<PlanAction> {
+    let mut action = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new("IntraCore").size(22.0).strong().color(CYAN));
-        ui.separator();
-        ui.label(RichText::new("Supervision").strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (status, color) = match connection {
                 ConnectionStatus::Checking => ("Connexion au backend…", MUTED),
@@ -124,126 +123,74 @@ fn header(ui: &mut Ui, state: &mut DesktopState, connection: ConnectionStatus) {
             };
             ui.label(RichText::new(status).color(color));
             ui.separator();
-            if ui
-                .selectable_label(state.source() == Source::Backend, "Données du backend")
-                .clicked()
-            {
-                state.select_source(Source::Backend);
-            }
-            if ui
-                .selectable_label(state.source() == Source::Demo, "Démonstration")
-                .clicked()
-            {
-                state.select_source(Source::Demo);
+            for (source, label) in [
+                (Source::Backend, "Données du backend"),
+                (Source::Demo, "Démonstration"),
+            ] {
+                if ui
+                    .add_enabled(
+                        !locked,
+                        egui::Button::selectable(state.source() == source, label),
+                    )
+                    .clicked()
+                {
+                    action = Some(PlanAction::Navigate(Destination::Source(source)));
+                }
             }
         });
     });
+    action
 }
 
 fn site_list(
     ui: &mut Ui,
-    state: &mut DesktopState,
+    state: &DesktopState,
     connection: ConnectionStatus,
-    editor: &mut Option<SiteEditor>,
-    layout: &LayoutView<'_>,
-) -> Option<PlanAction> {
+    chrome: &Chrome<'_>,
+) -> Option<Destination> {
     ui.heading("Sites");
-    ui.add_space(10.0);
-    let mut selected = None;
+    ui.add_space(8.0);
     if let Some(snapshot) = state.snapshot() {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for site in &snapshot.sites {
-                let active = state.site_id.as_deref() == Some(site.id.as_str());
-                if ui.selectable_label(active, &site.name).clicked() {
-                    selected = Some(site.id.clone());
+        let selected = egui::ScrollArea::vertical()
+            .id_salt("site-list")
+            .max_height(155.0)
+            .show(ui, |ui| {
+                for site in &snapshot.sites {
+                    let active = state.site_id.as_deref() == Some(site.id.as_str());
+                    if ui
+                        .add_enabled(!chrome.locked, egui::Button::selectable(active, &site.name))
+                        .clicked()
+                    {
+                        return Some(Destination::Site(site.id.clone()));
+                    }
                 }
-                ui.add_space(4.0);
-            }
-        });
-    }
-    if let Some(id) = selected {
-        state.select_site(&id);
+                None
+            })
+            .inner;
+        if selected.is_some() {
+            return selected;
+        }
     }
     ui.add_space(10.0);
-    let available = matches!(connection, ConnectionStatus::Available)
-        && editor.is_none()
-        && !layout.editing
-        && !layout.loading
-        && !layout.configuration_busy;
-    if ui
-        .add_enabled(available, egui::Button::new("Créer un site"))
-        .clicked()
-    {
-        *editor = Some(SiteEditor::create());
-    }
-    if let Some(site) = state.site()
-        && ui
-            .add_enabled(available, egui::Button::new("Modifier le site"))
-            .clicked()
-    {
-        *editor = Some(SiteEditor::edit(site.clone()));
-    }
-    if layout.loading {
-        ui.label("Chargement du plan…");
-    }
-    if let Some(error) = layout.error {
-        ui.colored_label(AMBER, error);
-    }
-    if let Some(site) = state.site()
-        && ui
+    ui.separator();
+    let connected = matches!(connection, ConnectionStatus::Available);
+    let has_site = state.site().is_some();
+    for page in Page::ACTIONS {
+        let available = match page {
+            Page::Overview => true,
+            Page::CreateSite | Page::Simulation => connected,
+            Page::Racks => connected && chrome.racks_available,
+            _ => connected && has_site,
+        };
+        if ui
             .add_enabled(
-                available && editor.is_none(),
-                egui::Button::new("Modifier le plan"),
+                available && !chrome.locked,
+                egui::Button::selectable(chrome.page == page, page.label()),
             )
             .clicked()
-    {
-        return Some(PlanAction::EditLayout(site.id.clone()));
-    }
-    if let Some(plan) = layout.plan
-        && state.site_id.as_deref() == Some(&plan.site_id)
-        && plan
-            .elements
-            .iter()
-            .any(|zone| zone.kind == LayoutKind::RackArea)
-        && ui
-            .add_enabled(available, egui::Button::new("Configurer les racks"))
-            .clicked()
-    {
-        return Some(PlanAction::EditRacks);
-    }
-    if ui
-        .add_enabled(
-            available && state.site().is_some(),
-            egui::Button::new("Configurer les allées"),
-        )
-        .clicked()
-    {
-        return Some(PlanAction::ConfigureAisles);
-    }
-    if let Some(site) = state.site()
-        && ui
-            .add_enabled(available, egui::Button::new("Vérifier le plan"))
-            .clicked()
-    {
-        return Some(PlanAction::ValidateSite(site.id.clone()));
-    }
-    let monitoring = layout.supervisor.enabled();
-    let button = if monitoring {
-        "Arrêter la supervision"
-    } else {
-        "Superviser la simulation"
-    };
-    if ui
-        .add_enabled(available || monitoring, egui::Button::new(button))
-        .clicked()
-    {
-        return Some(PlanAction::ToggleSupervision);
-    }
-    if ui
-        .add_enabled(available, egui::Button::new("Simuler une commande"))
-        .clicked()
-    {
-        return Some(PlanAction::SimulateDemo);
+        {
+            return Some(Destination::Page(page));
+        }
     }
     None
 }
@@ -334,11 +281,12 @@ fn inspector(
     .then_some(CatalogOperation::List)
 }
 
-fn supervision(
+pub fn show_map_page(
     ui: &mut Ui,
     state: &mut DesktopState,
     connection: ConnectionStatus,
     layout: &LayoutView<'_>,
+    live_controls: bool,
 ) -> Option<PlanAction> {
     let Some(site) = state.site() else {
         ui.heading("Plan d’entrepôt");
@@ -351,7 +299,9 @@ fn supervision(
         return None;
     };
 
-    let report = layout.supervisor.report(&site.id);
+    let report = live_controls
+        .then(|| layout.supervisor.report(&site.id))
+        .flatten();
     let live = report.and_then(|report| report.frame.as_ref());
     let vehicles: Vec<_> = match live {
         Some(frame) => frame
@@ -359,8 +309,13 @@ fn supervision(
             .vehicles
             .iter()
             .filter(|vehicle| vehicle.site_id == site.id)
+            .cloned()
+            .map(|mut vehicle| {
+                vehicle.pose = layout.supervisor.display_pose(&vehicle);
+                vehicle
+            })
             .collect(),
-        None => state.vehicles().collect(),
+        None => state.vehicles().cloned().collect(),
     };
     ui.label(RichText::new(&site.name).size(24.0).strong());
     ui.horizontal(|ui| {
@@ -400,7 +355,7 @@ fn supervision(
         }
     });
     let mut supervision_action = None;
-    if layout.supervisor.enabled() {
+    if live_controls {
         let connected = matches!(connection, ConnectionStatus::Available);
         let busy = layout.supervisor.busy();
         ui.horizontal_wrapped(|ui| {
@@ -442,6 +397,14 @@ fn supervision(
                         supervision_action =
                             Some(PlanAction::Supervision(SupervisionAction::StepOnce));
                     }
+                    if report.is_some_and(|telemetry| telemetry.destinations.is_empty())
+                        && ui
+                            .add_enabled(connected && !busy, egui::Button::new("Fin de journée"))
+                            .clicked()
+                    {
+                        supervision_action =
+                            Some(PlanAction::Supervision(SupervisionAction::EndShift));
+                    }
                 } else if layout.supervisor.has_external_session(&site.id) {
                     ui.label(RichText::new("Session externe (observation)").color(MUTED));
                 }
@@ -469,15 +432,53 @@ fn supervision(
             }
         });
     }
+    if let Some(report) = report {
+        ui.horizontal_wrapped(|ui| {
+            for destination in &report.destinations {
+                let color = match destination.state {
+                    DestinationState::Waiting | DestinationState::Unreachable => AMBER,
+                    _ => CHARGE_TEAL,
+                };
+                let mut label =
+                    format!("{} · {}", destination.vehicle_id, destination.state.label());
+                if let Some(place) = &destination.target_id {
+                    label.push_str(&format!(" · {place}"));
+                }
+                if let Some(percent) = destination.charge_percent {
+                    label.push_str(&format!(" · {percent} %"));
+                }
+                let rendered = ui.colored_label(color, label);
+                if let Some(reason) = &destination.message {
+                    rendered.on_hover_text(reason);
+                }
+                if destination.state == DestinationState::Charged
+                    && state.vehicle_id.as_deref() == Some(&destination.vehicle_id)
+                    && layout.supervisor.is_owned_session(&site.id)
+                    && ui
+                        .add_enabled(
+                            !layout.supervisor.busy()
+                                && matches!(connection, ConnectionStatus::Available),
+                            egui::Button::new("Libérer la place"),
+                        )
+                        .clicked()
+                {
+                    supervision_action = Some(PlanAction::Supervision(
+                        SupervisionAction::ReleaseCharging(destination.vehicle_id.clone()),
+                    ));
+                }
+            }
+        });
+    }
     ui.add_space(9.0);
 
     let size = Vec2::new(ui.available_width(), ui.available_height());
     let selected = show_map(
         ui,
         site,
-        vehicles.into_iter(),
+        vehicles.iter(),
         state.vehicle_id.as_deref(),
         layout,
+        report,
         size,
     );
     if let Some(id) = selected {
@@ -496,17 +497,129 @@ pub(super) fn guided_preview(ui: &mut Ui, preview: &GuidedSitePreview) {
         None,
         &LayoutView {
             plan: Some(&preview.layout),
-            editing: false,
-            loading: false,
-            error: None,
             racks: &preview.racks,
             preview: None,
-            configuration_busy: false,
             aisles: Some(&preview.aisles),
             supervisor: &supervisor,
         },
+        None,
         size,
     );
+}
+
+pub fn show_geometry_preview(ui: &mut Ui, state: &DesktopState, layout: &LayoutView<'_>) {
+    if let Some(site) = state.site() {
+        let size = Vec2::new(ui.available_width(), 235.0);
+        show_map(
+            ui,
+            site,
+            state.vehicles(),
+            state.vehicle_id.as_deref(),
+            layout,
+            None,
+            size,
+        );
+    }
+}
+
+pub(super) fn show_replay_map(ui: &mut Ui, layout: &LayoutView<'_>, report: &FleetTelemetry) {
+    let Some(frame) = &report.frame else { return };
+    let Some(site) = frame
+        .snapshot
+        .sites
+        .iter()
+        .find(|site| site.id == report.site_id)
+    else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(PICKER_YELLOW, "Chariot 1B");
+        ui.colored_label(FORKLIFT_VIOLET, "Chariot 5");
+        ui.colored_label(AMBER, "Réservation");
+        ui.label("┄ Trajet");
+    });
+    for alert in &report.alerts {
+        ui.colored_label(
+            ALERT_RED,
+            format!("▲ {} · {}", alert.vehicle_id, alert.message),
+        );
+    }
+    let width = ui.available_width();
+    show_map(
+        ui,
+        site,
+        frame
+            .snapshot
+            .vehicles
+            .iter()
+            .filter(|v| v.site_id == site.id),
+        None,
+        layout,
+        Some(report),
+        Vec2::new(width, (width * 0.53).clamp(230.0, 480.0)),
+    );
+}
+
+pub(super) fn paint_bay(painter: &egui::Painter, rect: Rect, zone: &LayoutElement) {
+    let Some(side) = zone.access_side else { return };
+    let (a, b, c, d) = match side {
+        AccessSide::West => (
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ),
+        AccessSide::East => (
+            rect.right_top(),
+            rect.left_top(),
+            rect.left_bottom(),
+            rect.right_bottom(),
+        ),
+        AccessSide::South => (
+            rect.left_bottom(),
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+        ),
+        AccessSide::North => (
+            rect.left_top(),
+            rect.left_bottom(),
+            rect.right_bottom(),
+            rect.right_top(),
+        ),
+    };
+    let color = if zone.kind == LayoutKind::ChargingBay {
+        CHARGE_TEAL
+    } else {
+        Color32::WHITE
+    };
+    let stroke = Stroke::new(1.5, color);
+    painter.add(Shape::line(vec![a, b, c, d], stroke));
+    let mouth = a.lerp(d, 0.5);
+    let inward = b.lerp(c, 0.5) - mouth;
+    painter.arrow(mouth + inward * 0.16, inward * 0.58, stroke);
+}
+
+pub(super) fn paint_wrapping(painter: &egui::Painter, rect: Rect) {
+    let stroke = Stroke::new(1.5, Color32::WHITE);
+    painter.add(Shape::line(
+        vec![
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ],
+        stroke,
+    ));
+    let radius = (rect.width().min(rect.height()) * 0.28).min(11.0);
+    let center = rect.center();
+    for direction in [-1.0, 1.0] {
+        let offset = Vec2::new(radius, direction * radius);
+        painter.line_segment(
+            [center - offset, center + offset],
+            Stroke::new(2.0, Color32::WHITE),
+        );
+    }
 }
 
 fn show_map<'a>(
@@ -515,6 +628,7 @@ fn show_map<'a>(
     vehicles: impl Iterator<Item = &'a VehicleState>,
     selected_vehicle: Option<&str>,
     layout: &LayoutView<'_>,
+    report: Option<&FleetTelemetry>,
     size: Vec2,
 ) -> Option<String> {
     let available = size.max(Vec2::splat(1.0));
@@ -544,12 +658,13 @@ fn show_map<'a>(
         let zones = layout
             .elements
             .iter()
-            .filter(|zone| zone.kind != LayoutKind::Wrapping);
+            .filter(|zone| zone.kind != LayoutKind::Wrapping && !zone.kind.is_bay());
         let stations = layout
             .elements
             .iter()
             .filter(|zone| zone.kind == LayoutKind::Wrapping);
-        for zone in zones.chain(stations) {
+        let bays = layout.elements.iter().filter(|zone| zone.kind.is_bay());
+        for zone in zones.chain(stations).chain(bays) {
             let zone_rect = metric_rect(
                 zone.x_m,
                 zone.y_m,
@@ -559,47 +674,44 @@ fn show_map<'a>(
             if !zone_rect.is_finite() || !zone_rect.is_positive() {
                 continue;
             }
+            if zone.kind.is_bay() {
+                paint_bay(&plan_painter, zone_rect, zone);
+                continue;
+            }
+            if zone.kind == LayoutKind::Wrapping {
+                paint_wrapping(&plan_painter, zone_rect);
+                ui.interact(
+                    zone_rect.intersect(plan),
+                    ui.scope_id().with(("filmage", &zone.id)),
+                    Sense::hover(),
+                )
+                .on_hover_text("Filmage");
+                continue;
+            }
             let color = match zone.kind {
                 LayoutKind::Receiving | LayoutKind::Dispatch | LayoutKind::Wrapping => {
                     LOGISTICS_BLUE
                 }
                 LayoutKind::RackArea => RACK_GREEN,
                 LayoutKind::Obstacle => Color32::from_rgb(255, 74, 83),
+                LayoutKind::Charging | LayoutKind::ChargingBay => CHARGE_TEAL,
+                LayoutKind::DockBay => Color32::WHITE,
             };
             plan_painter.rect_filled(zone_rect, 0.0, color.gamma_multiply(0.23));
             plan_painter.rect_stroke(zone_rect, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
-            match zone.kind {
-                LayoutKind::Wrapping => {
-                    ui.interact(
-                        zone_rect.intersect(plan),
-                        ui.scope_id().with(("filmage", &zone.id)),
-                        Sense::hover(),
-                    )
-                    .on_hover_text("Filmage");
-                    let radius = (zone_rect.width().min(zone_rect.height()) * 0.3).min(10.0);
-                    let center = zone_rect.center();
-                    for direction in [-1.0, 1.0] {
-                        let offset = Vec2::new(radius, direction * radius);
-                        plan_painter.line_segment(
-                            [center - offset, center + offset],
-                            Stroke::new(2.0, INK),
-                        );
-                    }
+            let label = match zone.kind {
+                LayoutKind::Receiving | LayoutKind::Dispatch | LayoutKind::Charging => {
+                    zone.kind.label()
                 }
-                _ => {
-                    let label = match zone.kind {
-                        LayoutKind::Receiving | LayoutKind::Dispatch => zone.kind.label(),
-                        _ => &zone.id,
-                    };
-                    plan_painter.text(
-                        zone_rect.center(),
-                        Align2::CENTER_CENTER,
-                        label,
-                        FontId::monospace(11.0),
-                        color,
-                    );
-                }
-            }
+                _ => &zone.id,
+            };
+            plan_painter.text(
+                zone_rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::monospace(11.0),
+                color,
+            );
         }
     }
     if let Some(network) = layout.aisles.filter(|network| network.site_id == site.id) {
@@ -669,7 +781,6 @@ fn show_map<'a>(
         }
     }
 
-    let report = layout.supervisor.report(&site.id);
     if let Some(report) = report {
         paint_traffic(&plan_painter, report, &metric_rect, &project);
     }
@@ -741,6 +852,34 @@ fn paint_traffic(
     metric_rect: &impl Fn(f64, f64, f64, f64) -> Rect,
     project: &impl Fn(f64, f64) -> Pos2,
 ) {
+    for destination in &report.destinations {
+        let points: Vec<_> = destination
+            .points
+            .iter()
+            .map(|point| project(point[0], point[1]))
+            .collect();
+        if points.len() >= 2 && points.iter().all(|point| point.is_finite()) {
+            painter.extend(Shape::dashed_line(
+                &points,
+                Stroke::new(1.5, CHARGE_TEAL),
+                5.0,
+                3.0,
+            ));
+        }
+        if let Some([x, y]) = destination.target {
+            let target = project(x, y);
+            paint_target(painter, target, CHARGE_TEAL);
+            if let Some(label) = &destination.target_id {
+                painter.text(
+                    target + Vec2::new(0.0, -9.0),
+                    Align2::CENTER_BOTTOM,
+                    label,
+                    FontId::proportional(11.0),
+                    CHARGE_TEAL,
+                );
+            }
+        }
+    }
     for reservation in &report.reservations {
         let bounds = &reservation.bounds;
         let rect = metric_rect(
@@ -773,6 +912,13 @@ fn paint_traffic(
                 3.0,
             ));
         }
+    }
+}
+
+pub(super) fn paint_target(painter: &egui::Painter, target: Pos2, color: Color32) {
+    if target.is_finite() {
+        painter.circle_stroke(target, 7.0, Stroke::new(1.4, color));
+        painter.circle_filled(target, 2.0, color);
     }
 }
 

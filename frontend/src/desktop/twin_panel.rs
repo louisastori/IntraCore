@@ -6,11 +6,15 @@ use eframe::egui::{
 };
 
 use crate::aisles::AisleKind;
+use crate::fleet_telemetry::{TrafficReplay, TrafficScenario, TrafficScenarios};
 use crate::layout::LayoutKind;
 use crate::orders::{SiteOrders, StoreOrder};
 use crate::twin_replay::{ArmSegment, Point3, TwinEvent, TwinReplay};
 
-use super::view::{AISLE_FILL, ALERT_RED, LOGISTICS_BLUE, MAIN_RED, RACK_GREEN, vehicle_color};
+use super::view::{
+    AISLE_FILL, ALERT_RED, CHARGE_TEAL, LOGISTICS_BLUE, LayoutView, MAIN_RED, RACK_GREEN,
+    paint_bay, paint_target, paint_wrapping, show_replay_map, vehicle_color,
+};
 
 const EMPTY: Color32 = Color32::from_rgb(89, 100, 116);
 const OCCUPIED: Color32 = Color32::from_rgb(25, 117, 75);
@@ -22,12 +26,25 @@ pub enum TwinSelection {
     #[default]
     Demo,
     SiteOrder(String),
+    Traffic(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TwinTarget {
     Demo,
-    SiteOrder { site_id: String, order_id: String },
+    SiteOrder {
+        site_id: String,
+        order_id: String,
+    },
+    Traffic {
+        site_id: String,
+        scenario_id: String,
+    },
+}
+
+pub enum TwinResult {
+    Order(Box<TwinReplay>),
+    Traffic(TrafficReplay),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,17 +68,27 @@ pub struct TwinPanel {
     orders_loaded: bool,
     orders: Vec<StoreOrder>,
     orders_error: Option<String>,
+    traffic: Vec<TrafficScenario>,
+    traffic_error: Option<String>,
     selection: TwinSelection,
     sim_sequence: u64,
     sim_pending: Option<u64>,
     loading: bool,
-    replay: Option<Box<TwinReplay>>,
+    replay: Option<TwinResult>,
     error: Option<String>,
     elapsed_ms: u64,
     played_from: Option<(Instant, u64)>,
 }
 
 impl TwinPanel {
+    pub fn close(&mut self) {
+        self.opened = false;
+        self.orders_pending = None;
+        self.sim_pending = None;
+        self.loading = false;
+        self.played_from = None;
+    }
+
     pub fn select_site(&mut self, site_id: Option<&str>) -> Option<TwinOrdersRequest> {
         if self.site_id.as_deref() == site_id {
             return None;
@@ -70,6 +97,8 @@ impl TwinPanel {
         self.orders_pending = None;
         self.orders_loaded = false;
         self.orders.clear();
+        self.traffic.clear();
+        self.traffic_error = None;
         self.orders_error = None;
         self.selection = TwinSelection::Demo;
         self.sim_pending = None;
@@ -99,7 +128,10 @@ impl TwinPanel {
         if self.site_id.is_some() && !self.orders_loaded && self.orders_pending.is_none() {
             return (self.request_orders(), None);
         }
-        if self.replay.is_none() && !self.loading {
+        if self.replay.is_none()
+            && !self.loading
+            && !matches!(self.selection, TwinSelection::Traffic(_))
+        {
             return (None, self.start_simulation());
         }
         (None, None)
@@ -116,16 +148,26 @@ impl TwinPanel {
         })
     }
 
-    pub fn receive_orders(
+    pub fn receive_options(
         &mut self,
         sequence: u64,
         result: Result<SiteOrders, String>,
+        traffic: Result<TrafficScenarios, String>,
     ) -> Option<TwinSimulationRequest> {
         if self.orders_pending != Some(sequence) {
             return None;
         }
         self.orders_pending = None;
-        match result {
+        self.traffic_error = None;
+        self.traffic = match traffic {
+            Ok(doc) if self.site_id.as_deref() == Some(doc.site_id.as_str()) => doc.scenarios,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                self.traffic_error = Some(error);
+                Vec::new()
+            }
+        };
+        let request = match result {
             Ok(doc) if self.site_id.as_deref() == Some(doc.site_id.as_str()) => {
                 self.orders_loaded = true;
                 self.orders = doc.orders;
@@ -145,7 +187,11 @@ impl TwinPanel {
                 self.selection = TwinSelection::Demo;
                 None
             }
+        };
+        if let Some(first) = self.traffic.first() {
+            self.set_selection(TwinSelection::Traffic(first.id.clone()));
         }
+        request
     }
 
     pub fn set_selection(&mut self, selection: TwinSelection) {
@@ -154,6 +200,8 @@ impl TwinPanel {
             self.sim_pending = None;
             self.loading = false;
             self.error = None;
+            self.replay = None;
+            self.played_from = None;
         }
     }
 
@@ -163,6 +211,10 @@ impl TwinPanel {
             TwinSelection::SiteOrder(order_id) => TwinTarget::SiteOrder {
                 site_id: self.site_id.clone()?,
                 order_id: order_id.clone(),
+            },
+            TwinSelection::Traffic(scenario_id) => TwinTarget::Traffic {
+                site_id: self.site_id.clone()?,
+                scenario_id: scenario_id.clone(),
             },
         };
         self.sim_sequence += 1;
@@ -178,13 +230,19 @@ impl TwinPanel {
         })
     }
 
-    pub fn receive_simulation(&mut self, sequence: u64, result: Result<Box<TwinReplay>, String>) {
+    pub fn receive_simulation(&mut self, sequence: u64, result: Result<TwinResult, String>) {
         if self.sim_pending != Some(sequence) {
             return;
         }
         self.sim_pending = None;
         self.loading = false;
         match result {
+            Ok(TwinResult::Traffic(replay))
+                if self.site_id.as_deref() != Some(&replay.site_id)
+                    || self.selection != TwinSelection::Traffic(replay.scenario.id.clone()) =>
+            {
+                self.error = Some("Le rejeu concerne un autre scénario.".into());
+            }
             Ok(replay) => {
                 self.replay = Some(replay);
                 self.played_from = Some((Instant::now(), 0));
@@ -193,109 +251,158 @@ impl TwinPanel {
         }
     }
 
-    pub fn show(&mut self, context: &egui::Context) -> Option<TwinSimulationRequest> {
-        let mut open = self.opened;
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        layout: &LayoutView<'_>,
+    ) -> Option<TwinSimulationRequest> {
         let mut request = None;
-        egui::Window::new("Simulation de commande")
-            .open(&mut open)
-            .default_width(790.0)
-            .min_width(475.0)
-            .vscroll(true)
-            .show(context, |ui| {
-                if self.orders_pending.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Chargement des commandes du site…");
-                    });
-                }
-                if let Some(error) = &self.orders_error {
-                    ui.colored_label(ALERT_RED, error);
-                }
-                let mut next_selection: Option<TwinSelection> = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Scénario :");
-                    let current_label = match &self.selection {
-                        TwinSelection::Demo => "Démonstration embarquée".to_owned(),
-                        TwinSelection::SiteOrder(id) => self
-                            .orders
-                            .iter()
-                            .find(|order| &order.id == id)
-                            .map_or_else(|| id.clone(), order_label),
-                    };
-                    egui::ComboBox::from_id_salt("twin_order_selector")
-                        .selected_text(current_label)
-                        .width(380.0)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    self.selection == TwinSelection::Demo,
-                                    "Démonstration embarquée",
-                                )
-                                .clicked()
-                            {
-                                next_selection = Some(TwinSelection::Demo);
-                            }
-                            for order in &self.orders {
-                                let candidate = TwinSelection::SiteOrder(order.id.clone());
-                                if ui
-                                    .selectable_label(
-                                        self.selection == candidate,
-                                        order_label(order),
-                                    )
-                                    .clicked()
-                                {
-                                    next_selection = Some(candidate);
-                                }
-                            }
-                        });
-                    if let Some(selection) = next_selection.take() {
-                        self.set_selection(selection);
-                        request = self.start_simulation();
-                    }
+        if self.orders_pending.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Chargement des commandes du site…");
+            });
+        }
+        if let Some(error) = &self.orders_error {
+            ui.colored_label(ALERT_RED, error);
+        }
+        if let Some(error) = &self.traffic_error {
+            ui.colored_label(ALERT_RED, error);
+        }
+        let mut next_selection: Option<TwinSelection> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Scénario :");
+            let current_label = match &self.selection {
+                TwinSelection::Demo => "Démonstration embarquée".to_owned(),
+                TwinSelection::SiteOrder(id) => self
+                    .orders
+                    .iter()
+                    .find(|order| &order.id == id)
+                    .map_or_else(|| id.clone(), order_label),
+                TwinSelection::Traffic(id) => self
+                    .traffic
+                    .iter()
+                    .find(|entry| &entry.id == id)
+                    .map_or_else(|| id.clone(), |entry| entry.label.clone()),
+            };
+            egui::ComboBox::from_id_salt("twin_order_selector")
+                .selected_text(current_label)
+                .width(380.0)
+                .show_ui(ui, |ui| {
                     if ui
-                        .add_enabled(!self.loading, egui::Button::new("Lancer"))
+                        .selectable_label(
+                            self.selection == TwinSelection::Demo,
+                            "Démonstration embarquée",
+                        )
                         .clicked()
                     {
-                        request = self.start_simulation();
+                        next_selection = Some(TwinSelection::Demo);
                     }
-                });
-                if self.site_id.is_some()
-                    && self.orders_loaded
-                    && self.orders.is_empty()
-                    && self.orders_error.is_none()
-                {
-                    ui.label(
-                        "Aucune commande enregistrée pour ce site. La démonstration embarquée reste disponible.",
-                    );
-                }
-                ui.separator();
-                if self.loading {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Calcul du scénario…");
-                    });
-                }
-                if let Some(error) = &self.error {
-                    ui.colored_label(ALERT_RED, error);
-                }
-                if let Some(replay) = &self.replay {
-                    if let Some((started, origin)) = self.played_from {
-                        let played = started.elapsed().as_millis() as u64;
-                        self.elapsed_ms = (origin + played * SPEED).min(replay.stats.elapsed_ms);
-                        if self.elapsed_ms >= replay.stats.elapsed_ms {
-                            self.played_from = None;
-                        } else {
-                            context.request_repaint_after(Duration::from_millis(32));
+                    for order in &self.orders {
+                        let candidate = TwinSelection::SiteOrder(order.id.clone());
+                        if ui
+                            .selectable_label(self.selection == candidate, order_label(order))
+                            .clicked()
+                        {
+                            next_selection = Some(candidate);
                         }
                     }
-                    ui.label(RichText::new(format!("{} · {}", replay.site.name, replay.order.store)).strong());
-                    controls(ui, replay, &mut self.elapsed_ms, &mut self.played_from);
+                    for entry in &self.traffic {
+                        let option = TwinSelection::Traffic(entry.id.clone());
+                        if ui
+                            .selectable_label(self.selection == option, &entry.label)
+                            .clicked()
+                        {
+                            next_selection = Some(option);
+                        }
+                    }
+                });
+            if let Some(selection) = next_selection.take() {
+                self.set_selection(selection);
+                if !matches!(self.selection, TwinSelection::Traffic(_)) {
+                    request = self.start_simulation();
+                }
+            }
+            if ui
+                .add_enabled(!self.loading, egui::Button::new("Lancer"))
+                .clicked()
+            {
+                request = self.start_simulation();
+            }
+        });
+        if self.site_id.is_some()
+            && self.orders_loaded
+            && self.orders.is_empty()
+            && self.traffic.is_empty()
+            && self.orders_error.is_none()
+        {
+            ui.label(
+                "Aucune commande enregistrée pour ce site. La démonstration embarquée reste disponible.",
+            );
+        }
+        ui.separator();
+        if self.loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Calcul du scénario…");
+            });
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ALERT_RED, error);
+        }
+        if let Some(replay) = &self.replay {
+            let (duration, speed) = match replay {
+                TwinResult::Order(replay) => (
+                    replay.stats.elapsed_ms,
+                    if replay.events.iter().any(|e| e.dock_bay_id.is_some()) {
+                        6
+                    } else {
+                        SPEED
+                    },
+                ),
+                TwinResult::Traffic(replay) => (replay.duration(), 1),
+            };
+            if let Some((started, origin)) = self.played_from {
+                let played = started.elapsed().as_millis() as u64;
+                self.elapsed_ms = (origin + played * speed).min(duration);
+                if self.elapsed_ms >= duration {
+                    self.played_from = None;
+                } else {
+                    ui.ctx().request_repaint_after(Duration::from_millis(32));
+                }
+            }
+            match replay {
+                TwinResult::Order(replay) => {
+                    ui.label(
+                        RichText::new(format!("{} · {}", replay.site.name, replay.order.store))
+                            .strong(),
+                    );
+                    let next = replay
+                        .events
+                        .iter()
+                        .find(|event| self.elapsed_ms < event.end_ms)
+                        .map(|event| {
+                            event
+                                .poses
+                                .iter()
+                                .map(|pose| event.start_ms + pose.elapsed_ms)
+                                .find(|timestamp| *timestamp > self.elapsed_ms)
+                                .unwrap_or(event.end_ms)
+                        });
+                    controls(
+                        ui,
+                        duration,
+                        next,
+                        speed,
+                        &mut self.elapsed_ms,
+                        &mut self.played_from,
+                    );
                     let active = replay
                         .events
                         .iter()
                         .find(|event| self.elapsed_ms < event.end_ms);
                     map(ui, replay, active, self.elapsed_ms);
-                    describe(ui, replay, active);
+                    describe(ui, replay, active, self.elapsed_ms);
                     if let Some(event) = active.filter(|event| {
                         !event.arm.is_empty() && self.elapsed_ms >= event.start_ms + event.travel_ms
                     }) {
@@ -303,8 +410,26 @@ impl TwinPanel {
                     }
                     stats(ui, replay);
                 }
-            });
-        self.opened = open;
+                TwinResult::Traffic(replay) => {
+                    ui.label(RichText::new(&replay.scenario.label).strong());
+                    let next = self
+                        .elapsed_ms
+                        .checked_div(replay.step_ms)
+                        .map(|tick| ((tick + 1) * replay.step_ms).min(duration));
+                    controls(
+                        ui,
+                        duration,
+                        next,
+                        speed,
+                        &mut self.elapsed_ms,
+                        &mut self.played_from,
+                    );
+                    if let Some(report) = replay.report_at(self.elapsed_ms) {
+                        show_replay_map(ui, layout, report);
+                    }
+                }
+            }
+        }
         request
     }
 }
@@ -321,7 +446,9 @@ fn order_label(order: &StoreOrder) -> String {
 
 fn controls(
     ui: &mut Ui,
-    replay: &TwinReplay,
+    duration: u64,
+    next: Option<u64>,
+    speed: u64,
     elapsed_ms: &mut u64,
     played_from: &mut Option<(Instant, u64)>,
 ) {
@@ -336,10 +463,7 @@ fn controls(
             "Lecture"
         };
         if ui
-            .add_enabled(
-                *elapsed_ms < replay.stats.elapsed_ms,
-                egui::Button::new(action),
-            )
+            .add_enabled(*elapsed_ms < duration, egui::Button::new(action))
             .clicked()
         {
             *played_from = if played_from.is_some() {
@@ -349,28 +473,22 @@ fn controls(
             };
         }
         if ui
-            .add_enabled(
-                *elapsed_ms < replay.stats.elapsed_ms,
-                egui::Button::new("Étape suivante"),
-            )
+            .add_enabled(*elapsed_ms < duration, egui::Button::new("Étape suivante"))
             .clicked()
-            && let Some(event) = replay
-                .events
-                .iter()
-                .find(|event| *elapsed_ms < event.end_ms)
+            && let Some(timestamp) = next
         {
-            *elapsed_ms = event.end_ms;
+            *elapsed_ms = timestamp;
             *played_from = None;
         }
         ui.label(format!(
-            "{:.1} / {:.1} s simulées · lecture ×{SPEED}",
+            "{:.1} / {:.1} s simulées · lecture ×{speed}",
             *elapsed_ms as f64 / 1000.0,
-            replay.stats.elapsed_ms as f64 / 1000.0,
+            duration as f64 / 1000.0,
         ));
     });
     if ui
         .add(
-            egui::Slider::new(elapsed_ms, 0..=replay.stats.elapsed_ms)
+            egui::Slider::new(elapsed_ms, 0..=duration)
                 .text("Temps simulé")
                 .show_value(false),
         )
@@ -380,7 +498,7 @@ fn controls(
     }
 }
 
-fn describe(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>) {
+fn describe(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>, elapsed_ms: u64) {
     if let Some(event) = active {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(event.phase.label()).strong());
@@ -390,6 +508,15 @@ fn describe(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>) {
             if let Some(actor) = event.actor {
                 ui.colored_label(vehicle_color(actor), format!("Chariot {}", actor.code()));
             }
+            if let Some(bay) = &event.dock_bay_id {
+                ui.label(format!("Destination · {bay}"));
+                if event
+                    .timed_pose(elapsed_ms)
+                    .is_some_and(|(_, speed)| speed < 0.0)
+                {
+                    ui.colored_label(RESERVED, "Marche arrière");
+                }
+            }
         });
     } else if let Some(problem) = &replay.blocked {
         ui.colored_label(
@@ -398,6 +525,13 @@ fn describe(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>) {
         );
     } else if replay.stats.dispatched_orders > 0 {
         ui.label(RichText::new("Commande expédiée en simulation").strong());
+        if let Some(bay) = replay
+            .events
+            .last()
+            .and_then(|event| event.dock_bay_id.as_ref())
+        {
+            ui.colored_label(RACK_GREEN, format!("Palette déposée · {bay}"));
+        }
     }
 }
 
@@ -456,25 +590,53 @@ fn map(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>, elapsed_ms:
     let metric_rect =
         |x, y, length, width| Rect::from_min_max(project([x, y + width]), project([x + length, y]));
     painter.rect_stroke(bounds, 0.0, Stroke::new(1.0, EMPTY), StrokeKind::Inside);
-    for zone in &replay.layout.elements {
+    for zone in replay
+        .layout
+        .elements
+        .iter()
+        .filter(|zone| !zone.kind.is_bay())
+        .chain(
+            replay
+                .layout
+                .elements
+                .iter()
+                .filter(|zone| zone.kind.is_bay()),
+        )
+    {
         let rect = metric_rect(zone.x_m, zone.y_m, zone.length_m, zone.width_m);
+        if zone.kind.is_bay() {
+            paint_bay(&painter, rect, zone);
+            if replay.events.iter().any(|event| {
+                event.end_ms <= elapsed_ms && event.dock_bay_id.as_deref() == Some(&zone.id)
+            }) {
+                let center = Rect::from_center_size(rect.center(), rect.size() * 0.40);
+                painter.rect_filled(center, 1.0, OCCUPIED);
+                painter.rect_stroke(
+                    center,
+                    1.0,
+                    Stroke::new(1.0, RACK_GREEN),
+                    StrokeKind::Inside,
+                );
+            }
+            continue;
+        }
+        if zone.kind == LayoutKind::Wrapping {
+            paint_wrapping(&painter, rect);
+            continue;
+        }
         let color = match zone.kind {
             LayoutKind::RackArea => RACK_GREEN,
             LayoutKind::Obstacle => ALERT_RED,
+            LayoutKind::Charging => CHARGE_TEAL,
             _ => LOGISTICS_BLUE,
         };
         painter.rect_filled(rect, 1.0, color.gamma_multiply(0.28));
-        if zone.kind == LayoutKind::Wrapping {
+        if matches!(
+            zone.kind,
+            LayoutKind::Receiving | LayoutKind::Dispatch | LayoutKind::Charging
+        ) {
             painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "×",
-                FontId::proportional(17.0),
-                color,
-            );
-        } else if matches!(zone.kind, LayoutKind::Receiving | LayoutKind::Dispatch) {
-            painter.text(
-                Pos2::new(rect.center().x, bounds.top() + 4.0),
+                Pos2::new(rect.center().x, rect.top() + 4.0),
                 Align2::CENTER_TOP,
                 zone.kind.label(),
                 FontId::proportional(12.0),
@@ -535,12 +697,30 @@ fn map(ui: &mut Ui, replay: &TwinReplay, active: Option<&TwinEvent>, elapsed_ms:
                 4.0,
             ));
         }
-        if let Some(actor) = event.actor
-            && let Some(position) = position_at(&path, elapsed_ms - event.start_ms, event.travel_ms)
-        {
+        if let Some(destination) = path.last() {
+            paint_target(&painter, *destination, RESERVED);
+        }
+        if let Some(actor) = event.actor {
             let color = vehicle_color(actor);
-            painter.circle_filled(position, 5.0, color);
-            painter.circle_stroke(position, 8.0, Stroke::new(1.0, color.gamma_multiply(0.5)));
+            if let Some((pose, speed)) = event.timed_pose(elapsed_ms) {
+                let position = project([pose.x_m, pose.y_m]);
+                let forward = Vec2::new(
+                    pose.heading_rad.cos() as f32,
+                    -pose.heading_rad.sin() as f32,
+                );
+                painter.circle_filled(position, 6.0, color);
+                painter.arrow(position, forward * 16.0, Stroke::new(2.0, color));
+                if speed < 0.0 {
+                    painter.arrow(position, -forward * 15.0, Stroke::new(2.0, RESERVED));
+                }
+            } else if let Some(position) = position_at(
+                &path,
+                elapsed_ms.saturating_sub(event.start_ms),
+                event.travel_ms,
+            ) {
+                painter.circle_filled(position, 5.0, color);
+                painter.circle_stroke(position, 8.0, Stroke::new(1.0, color.gamma_multiply(0.5)));
+            }
         }
     }
     ui.horizontal_wrapped(|ui| {
@@ -590,6 +770,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn traffic_option_is_selected_without_launching_and_old_result_is_ignored() {
+        let mut panel = TwinPanel::default();
+        let (load, _) = panel.open(Some("test-arret"));
+        let request = load.unwrap();
+        let scenarios = serde_json::from_value(serde_json::json!({
+            "schema_version": "1", "site_id": "test-arret",
+            "scenarios": [{"id": "arret", "label": "Arrêt avant collision"}]
+        }))
+        .unwrap();
+        let empty = SiteOrders {
+            schema_version: "1".into(),
+            site_id: "test-arret".into(),
+            orders: vec![],
+        };
+        assert!(
+            panel
+                .receive_options(request.sequence, Ok(empty), Ok(scenarios))
+                .is_none()
+        );
+        assert_eq!(panel.selection, TwinSelection::Traffic("arret".into()));
+        assert!(!panel.loading);
+        let replay = panel.start_simulation().unwrap();
+        assert_eq!(
+            replay.target,
+            TwinTarget::Traffic {
+                site_id: "test-arret".into(),
+                scenario_id: "arret".into()
+            }
+        );
+        panel.select_site(Some("test-flotte"));
+        panel.receive_simulation(replay.sequence, Err("réponse périmée".into()));
+        assert!(panel.error.is_none());
+        assert!(panel.replay.is_none());
+    }
+
+    #[test]
     fn replay_interpolates_travel_distance_and_stops_at_destination() {
         let path = [Pos2::ZERO, Pos2::new(10.0, 0.0), Pos2::new(10.0, 30.0)];
         assert_eq!(position_at(&path, 50, 100), Some(Pos2::new(10.0, 10.0)));
@@ -615,7 +831,14 @@ mod tests {
             }],
         };
         let auto_sim = panel
-            .receive_orders(orders_req.sequence, Ok(loaded))
+            .receive_options(
+                orders_req.sequence,
+                Ok(loaded),
+                Ok(TrafficScenarios {
+                    site_id: "test-mini".into(),
+                    scenarios: vec![],
+                }),
+            )
             .expect("auto-starts first site order");
         assert_eq!(
             auto_sim.target,
@@ -645,7 +868,14 @@ mod tests {
         };
         assert!(
             panel
-                .receive_orders(next_orders.sequence, Ok(empty))
+                .receive_options(
+                    next_orders.sequence,
+                    Ok(empty),
+                    Ok(TrafficScenarios {
+                        site_id: "test-vierge".into(),
+                        scenarios: vec![]
+                    })
+                )
                 .is_none()
         );
         assert_eq!(panel.selection, TwinSelection::Demo);

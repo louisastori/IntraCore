@@ -44,7 +44,7 @@ mod tests {
             matches!(catalog.state, Some(CatalogState::Failed(ref error)) if error.contains("indisponible"))
         );
         catalog.close();
-        assert!(!catalog.is_open());
+        assert!(catalog.state.is_none());
     }
 }
 use eframe::egui::{self, Color32, Context, Ui};
@@ -97,10 +97,6 @@ impl CatalogWorkspace {
             },
             Err(error) => CatalogState::Failed(error),
         });
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.state.is_some()
     }
 
     pub fn close(&mut self) {

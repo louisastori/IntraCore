@@ -26,6 +26,23 @@ class LayoutKind(StrEnum):
     RACK_AREA = "rack_area"
     OBSTACLE = "obstacle"
     WRAPPING = "wrapping"
+    CHARGING = "charging"
+    CHARGING_BAY = "charging_bay"
+    DOCK_BAY = "dock_bay"
+
+    def parent_kinds(self) -> tuple["LayoutKind", ...]:
+        if self == LayoutKind.CHARGING_BAY:
+            return (LayoutKind.CHARGING,)
+        if self == LayoutKind.DOCK_BAY:
+            return (LayoutKind.RECEIVING, LayoutKind.DISPATCH)
+        return ()
+
+
+class AccessSide(StrEnum):
+    WEST = "west"
+    EAST = "east"
+    SOUTH = "south"
+    NORTH = "north"
 
 
 class LayoutElement(BaseModel):
@@ -37,6 +54,32 @@ class LayoutElement(BaseModel):
     y_m: Coordinate
     length_m: PositiveMeters
     width_m: PositiveMeters
+    parent_id: Identifier | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    access_side: AccessSide | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def check_access(self) -> Self:
+        if self.kind.parent_kinds():
+            if self.parent_id is None or self.access_side is None:
+                raise ValueError(
+                    f"L’emplacement {self.id} requiert une zone et un côté d’accès."
+                )
+        elif self.parent_id is not None or self.access_side is not None:
+            raise ValueError(
+                "La zone parente et l’accès sont réservés aux emplacements."
+            )
+        return self
+
+    def supports(self, child: "LayoutElement") -> bool:
+        return (
+            child.parent_id == self.id
+            and self.kind in child.kind.parent_kinds()
+            and self.contains(child)
+        )
 
     def outside_site(self, site: SiteDefinition) -> bool:
         return _exceeds(self.x_m + self.length_m, site.dimensions.length_m) or _exceeds(
@@ -71,6 +114,8 @@ class LayoutElement(BaseModel):
             intersection_x > BOUNDARY_TOLERANCE_M
             and intersection_y > BOUNDARY_TOLERANCE_M
             and not wrapping_in_dispatch
+            and not self.supports(other)
+            and not other.supports(self)
         )
 
 
@@ -86,6 +131,14 @@ class SiteLayout(BaseModel):
         ids = {zone.id for zone in self.elements}
         if len(ids) != len(self.elements):
             raise ValueError("Les identifiants de zones doivent être uniques.")
+        by_id = {zone.id: zone for zone in self.elements}
+        for zone in self.elements:
+            if zone.parent_id is not None:
+                parent = by_id.get(zone.parent_id)
+                if parent is None or not parent.supports(zone):
+                    raise ValueError(
+                        f"L’emplacement {zone.id} doit tenir dans sa zone {zone.parent_id}."
+                    )
         return self
 
     def outside_site(self, site: SiteDefinition) -> LayoutElement | None:

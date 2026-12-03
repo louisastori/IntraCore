@@ -84,3 +84,63 @@ def test_save_rejects_overlaps_and_accepts_touching_and_contained_wrapping(
             response = client.put(LAYOUT_ROUTE, json={**LAYOUT, "elements": elements})
             assert response.status_code == HTTPStatus.CONFLICT
             assert client.get(LAYOUT_ROUTE).json() == valid
+
+
+def test_dock_and_charging_places_are_persisted_and_protect_parent_geometry(
+    tmp_path: Path,
+) -> None:
+    repository = SnapshotFile(tmp_path / "state.json", EXAMPLE)
+    dock = {**ZONE, "id": "quai", "kind": "dispatch", "x_m": 8.0}
+    charge = {**ZONE, "id": "charge", "kind": "charging", "x_m": 14.0}
+    wrapping = {
+        **dock,
+        "id": "filmage",
+        "kind": "wrapping",
+        "x_m": 12.0,
+        "length_m": 1.0,
+    }
+    dock_bay = {
+        **dock,
+        "id": "depot",
+        "kind": "dock_bay",
+        "parent_id": "quai",
+        "access_side": "west",
+        "length_m": 2.0,
+        "width_m": 1.5,
+    }
+    charge_bay = {
+        **charge,
+        "id": "charge-a",
+        "kind": "charging_bay",
+        "parent_id": "charge",
+        "access_side": "south",
+        "length_m": 3.0,
+        "width_m": 1.5,
+    }
+    valid = {**LAYOUT, "elements": [ZONE, dock, charge, wrapping, dock_bay, charge_bay]}
+    with TestClient(create_app(repository=repository)) as client:
+        response = client.put(LAYOUT_ROUTE, json=valid)
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert response.json() == valid
+        for invalid in (
+            [ZONE, dock, {**charge, "length_m": 2.0}, wrapping, dock_bay, charge_bay],
+            [
+                ZONE,
+                dock,
+                charge,
+                wrapping,
+                {**dock_bay, "parent_id": "charge"},
+                charge_bay,
+            ],
+            [ZONE, dock, charge, wrapping, {**dock_bay, "x_m": 11.0}, charge_bay],
+            [*valid["elements"], {**charge_bay, "id": "charge-b"}],
+        ):
+            assert (
+                client.put(
+                    LAYOUT_ROUTE, json={**LAYOUT, "elements": invalid}
+                ).status_code
+                >= 400
+            )
+            assert client.get(LAYOUT_ROUTE).json() == valid
+    with TestClient(create_app(repository=repository)) as reopened:
+        assert reopened.get(LAYOUT_ROUTE).json() == valid

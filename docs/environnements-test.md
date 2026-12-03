@@ -19,25 +19,27 @@ Le catalogue global contient **400 références fictives** (`TST-00001` à `TST-
 
 | Site | Modèle | Dimensions L×l×H (m) | Flotte (1B / 5) | Travées | Emplacements | Palettes (rack / réc. / vidées) | Commandes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `test-mini` | `complet` | 30×8×4,5 | 1 / 1 | 7 | 14 | 11 / 4 / 0 | 3 |
-| `test-standard` | `complet` | 60×24×8 | 2 / 1 | 119 | 357 | 263 / 4 / 0 | 20 |
-| `test-grand` | `complet` | 150×60×10 | 6 / 3 | 874 | 3 496 | 2 087 / 5 / 15 | 300 |
-| `test-stock` | `complet` | 60×16×8 | 1 / 1 | 68 | 204 | 120 / 6 / 0 | 6 |
-| `test-commandes` | `complet` | 60×16×8 | 2 / 1 | 68 | 204 | 127 / 5 / 0 | 60 |
+| `test-mini` | `complet` | 47×23,2×4,5 | 1 / 1 | 14 | 28 | 23 / 3 / 0 | 3 |
+| `test-standard` | `complet` | 72×41×8 | 2 / 1 | 238 | 714 | 501 / 2 / 0 | 20 |
+| `test-grand` | `complet` | 156×92×10 | 6 / 3 | 1 748 | 6 992 | 4 111 / 5 / 19 | 300 |
+| `test-stock` | `complet` | 72×29×8 | 1 / 1 | 136 | 408 | 249 / 6 / 0 | 6 |
+| `test-commandes` | `complet` | 72×29×8 | 2 / 1 | 136 | 408 | 250 / 5 / 0 | 60 |
 | `test-vierge` | `vierge` | 40×20×6 | 1 / 0 | 0 | 0 | 0 / 0 / 0 | 1 |
-| `test-incomplet` | `incomplet` | 60×16×8 | 1 / 1 | 68 | 136 | 6 / 2 / 0 | 2 |
+| `test-incomplet` | `incomplet` | 60×20×8 | 1 / 1 | 136 | 272 | 6 / 2 / 0 | 2 |
 | `test-erreurs` | `erreurs` *(backend seul)* | 40×20×6 | 1 / 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+
+Tous les sites complets (`test-mini`, `test-standard`, `test-grand`, `test-stock`, `test-commandes`) ainsi que les sites de trafic (`test-flotte-simultanee`, `test-arret-preventif`) et le site d’atelier (`site-scenario`) partagent la même mise en page opérationnelle : files parallèles marquées au sol en réception (`←`) et en expédition (`→`) allant jusqu’aux axes de circulation, ligne dédiée de filmeuse alignée sur le quai d’expédition, deux axes principaux, **deux rangées de racks dos-à-dos de chaque côté de chaque allée interne** (`-bas` et `-haut` en nombre égal de travées, prélèvement bilatéral possible), allées grises à deux voies espacées pour la circulation en serpentin des `1B`, zone de recharge avec places dédiées pour **Fin de journée** (et **départ systématique de tous les chariots `1B` et `5` depuis leur place de charge** dans toutes les simulations de commandes et de trafic), ainsi qu’un scénario de trafic rejouable dans **Simuler une commande**.
 
 ### Cas limites couverts
 
-- **Montée en charge (`test-grand`)** : 19 allées internes, 874 travées, 3 496 emplacements sur 4 niveaux, 400 SKU, 300 commandes (tous états), 15 palettes vidées en cours de prélèvement et flotte étendue (`6×1B`, `3×5`).
+- **Montée en charge (`test-grand`)** : 19 allées internes double face, 1 748 travées, 6 992 emplacements sur 4 niveaux, 400 SKU, 300 commandes (tous états), 19 palettes vidées en cours de prélèvement et flotte étendue (`6×1B`, `3×5`).
 - **Limites de stock (`test-stock`)** :
   - `TST-00041` : N0 vide avec palette disponible en réserve (`GET /replenishment` → `ready`) ;
   - `TST-00042` : travée affectée sans aucune palette (`shortage`) ;
   - `TST-00043` et `TST-00044` : N0 presque vides (quantités `1` et `2`) ;
   - `TST-00045` : réserve saturée (3 travées pleines sur tous les niveaux + 4 palettes en attente en réception) ;
   - `TST-00046` : N0 vide avec stock uniquement en réception (`shortage`) ;
-  - dernier quart des travées de `stock-4` laissé non affecté (`sku = null`).
+  - dernier quart des travées de `stock-4-haut` laissé non affecté (`sku = null`).
 - **Limites de commandes (`test-commandes`)** :
   - 1 commande massive couvrant les 30 SKU du site (quantités 500 à 2 000) ;
   - 10 commandes monolignes de contention sur `TST-00053` ;
@@ -60,7 +62,12 @@ cd backend
 uv run --locked python -m tests.environments generer
 ```
 
-Sortie par défaut : `dist/IntraCore-Environnements-Test/`.
+Sortie par défaut : `dist/Simulations/`.
+Organisation locale sous `dist/` :
+- `dist/IntraCore/` : build Windows autonome actif (`IntraCore.exe` + `backend/`) ;
+- `dist/Simulations/` : environnements de test, rejeux de trafic, simulations pré-calculées (`simulations/`) et export SQL de test (`mysql/`) ;
+- `dist/IntraCore-BDD-Travail/` : scripts MySQL de l’atelier de travail ;
+- `dist/IntraCore-Lancement/` : script `Ouvrir.ps1` du raccourci **Lancer IntraCore**.
 Pour régénérer dans un dossier déjà généré (protégé par le marqueur `environnement-test.json`) :
 
 ```powershell
@@ -74,17 +81,34 @@ Options disponibles :
 
 ### 2. Ouvrir dans l’application IntraCore
 
-- **Mode autonome (Windows)** : double-cliquer sur `dist/IntraCore-Environnements-Test/Lancer-IntraCore-Test.cmd`. Le script définit `INTRACORE_STATE_FILE` vers `backend/sites-v1.json` puis lance automatiquement le build le plus récent trouvé sous `dist/*/IntraCore.exe`.
+Pour ajouter les deux essais de trafic à une copie du jeu Windows, exécuter depuis `backend/` :
+
+```powershell
+uv run --locked python -m tests.environments.traffic_fixtures ../dist/Simulations/backend ../dist/Simulations/backend-rejeux
+uv run --locked python -m tests.environments.traffic_fixtures --avec-manoeuvres ../dist/Simulations/backend ../dist/Simulations/backend-manoeuvres
+```
+
+Le raccourci **Lancer IntraCore** charge cette copie via **Sites de test**. Sélectionner **Test · Flotte simultanée** ou **Test · Arrêt avant collision**, puis **Simuler une commande** → **Lancer**. Dans le premier essai, quatre chariots évoluent ensemble pendant 12 s simulées. Dans le second, le 1B avance jusqu’au premier mouvement refusé et l’alerte reste à l’écran. **Rejouer** repart du début et **Étape suivante** avance de 250 ms.
+
+Pour préparer aussi **Test · Recharge et quais**, ajouter `--avec-manoeuvres` à cette commande et choisir un nouveau dossier de destination. La version Windows locale charge ce site avec les deux essais de trafic et les huit sites d’origine.
+
+Le plan de ce site montre cinq files parallèles à la réception et cinq à l’expédition. Les lignes au sol et les flèches indiquent de quel côté entrer. L’espace dégagé devant les files d’expédition permet au chariot de s’aligner avant son recul.
+
+- **Superviser la simulation** → **Démarrer les robots** → **Fin de journée** trace le retour des deux chariots vers leurs places. Les caps changent progressivement dans les virages, puis les places affichent la recharge simulée. Sélectionner un chariot chargé pour libérer sa place.
+- **Simuler une commande** → **Lancer** ouvre la commande `commande-demo`. L’étape **Expédition** montre le 1B s’aligner puis reculer jusqu’à `depot-a`. Le marquage dessiné sur le sol et la palette déposée restent visibles au terme du rejeu.
+- **Modifier le plan** permet de dessiner une **Zone de recharge** et une **Place de recharge**, ou un **Emplacement de quai** dans une zone bleue, puis de choisir le côté d’accès. Les cotes d’essai et les profils 1B/5 sont fictifs.
+
+- **Mode autonome (Windows)** : double-cliquer sur `dist/Simulations/Lancer-IntraCore-Test.cmd` (ou **Lancer IntraCore → Sites de test**). Le script charge `backend-manoeuvres/sites-v1.json` (ou `backend/sites-v1.json` à défaut) puis lance automatiquement `dist/IntraCore/IntraCore.exe`.
   - Dans **Données du backend**, toutes les formes délimitant les espaces (réception, expédition, zones de stockage, travées de racks, filmage, allées principales et internes, obstacles) sont affichées.
   - Cliquer sur **Simuler une commande** pour sélectionner et rejouer une commande du site actif (`test-mini`, `test-stock`, `test-standard`, `test-commandes`, `test-grand`…) ou la **Démonstration embarquée**.
   - Cliquer sur **Superviser la simulation** puis **Démarrer les robots** pour voir les chariots `1B` et `5` se déplacer en direct avec **Lecture / Pause**, **Pas suivant** et **Arrêter la session**.
 - **Mode développement avec pilote externe** :
-  - Lancer `dist/IntraCore-Environnements-Test/Lancer-Trafic-Test.cmd` (démarre Uvicorn sur `127.0.0.1:8000` avec `sites-v1.json` et anime les chariots `1B` et `5` sur tous les sites complets) ;
+  - Lancer `dist/Simulations/Lancer-Trafic-Test.cmd` (démarre Uvicorn sur `127.0.0.1:8000` avec les sites de simulation et anime les chariots `1B` et `5` sur tous les sites complets) ;
   - ou manuellement dans deux terminaux :
 
 ```powershell
 # Terminal 1 : backend
-$env:INTRACORE_STATE_FILE = (Resolve-Path 'dist/IntraCore-Environnements-Test/backend/sites-v1.json').Path
+$env:INTRACORE_STATE_FILE = (Resolve-Path 'dist/Simulations/backend-manoeuvres/sites-v1.json').Path
 cd backend
 uv run --locked uvicorn intracore.main:app --host 127.0.0.1 --port 8000
 
@@ -97,7 +121,7 @@ Dans un troisième terminal, lancer le bureau (`cd frontend; cargo run --locked`
 
 ### 3. Simulations de commandes pré-calculées (`simulations/`)
 
-À chaque génération, le générateur exécute `POST /api/v1/sites/{site_id}/orders/{order_id}/simulation` et enregistre 7 rapports JSON sous `dist/IntraCore-Environnements-Test/simulations/` (indexés dans `simulations/index.json`) :
+À chaque génération, le générateur exécute `POST /api/v1/sites/{site_id}/orders/{order_id}/simulation` et enregistre 7 rapports JSON sous `dist/Simulations/simulations/` (indexés dans `simulations/index.json`) :
 
 - `test-mini-complet` (`cmd-000001`) : prélèvement bras robotisé, filmage, expédition ;
 - `test-stock-reappro-chariot-5` (`cmd-000324`, `TST-00041`) : réapprovisionnement N0 par chariot 5 puis prélèvement 1B et expédition ;

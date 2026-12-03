@@ -5,7 +5,7 @@ from math import pi
 from intracore.aisles import AisleDefinition, AislePlan, Point, build_network
 from intracore.digital_twin import ReceivingAssignment, TwinParameters, TwinScenario
 from intracore.domain import SiteDefinition, SiteDimensions
-from intracore.layout import LayoutElement, LayoutKind, SiteLayout
+from intracore.layout import AccessSide, LayoutElement, LayoutKind, SiteLayout
 from intracore.pallet_inventory import Pallet, PalletInventory, RackLocation
 from intracore.pallet_packing import Deck
 from intracore.product_catalog import Product
@@ -19,18 +19,85 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
     site = SiteDefinition(
         id="site-scenario",
         name="Entrepôt de démonstration",
-        dimensions=SiteDimensions(length_m=40, width_m=26, height_m=8),
+        dimensions=SiteDimensions(length_m=58, width_m=42, height_m=8),
     )
     storage = tuple(
-        LayoutElement(
-            id=f"racks-{index + 1}",
-            kind=LayoutKind.RACK_AREA,
-            x_m=7,
-            y_m=5 + 3 * index,
-            length_m=26,
-            width_m=0.9,
-        )
+        element
         for index in range(7)
+        for element in (
+            LayoutElement(
+                id=f"racks-{index + 1}-bas",
+                kind=LayoutKind.RACK_AREA,
+                x_m=7,
+                y_m=round(1.1 + 4.1 * index, 3),
+                length_m=26,
+                width_m=0.9,
+            ),
+            LayoutElement(
+                id=f"racks-{index + 1}-haut",
+                kind=LayoutKind.RACK_AREA,
+                x_m=7,
+                y_m=round(4.1 + 4.1 * index, 3),
+                length_m=26,
+                width_m=0.9,
+            ),
+        )
+    )
+    receiving_lanes = tuple(
+        LayoutElement(
+            id=f"reception-{number}",
+            kind=LayoutKind.DOCK_BAY,
+            parent_id="reception",
+            access_side=AccessSide.EAST,
+            x_m=0.8,
+            y_m=y,
+            length_m=3.2,
+            width_m=6,
+        )
+        for number, y in enumerate((1.0, 7.0, 13.0, 19.0, 25.0), 1)
+    )
+    dispatch_lanes = tuple(
+        LayoutElement(
+            id=f"depot-{letter}",
+            kind=LayoutKind.DOCK_BAY,
+            parent_id="expedition",
+            access_side=AccessSide.WEST,
+            x_m=36.0,
+            y_m=y,
+            length_m=20.1,
+            width_m=5,
+        )
+        for letter, y in zip("abcde", (26.0, 21.0, 16.0, 6.0, 1.0), strict=True)
+    )
+    charging = (
+        LayoutElement(
+            id="borne-recharge",
+            kind=LayoutKind.CHARGING,
+            x_m=36,
+            y_m=33,
+            length_m=21,
+            width_m=8,
+        ),
+        LayoutElement(
+            id="charge-a",
+            kind=LayoutKind.CHARGING_BAY,
+            parent_id="borne-recharge",
+            access_side=AccessSide.SOUTH,
+            x_m=41,
+            y_m=34,
+            length_m=5,
+            width_m=6,
+        ),
+        LayoutElement(
+            id="charge-b",
+            kind=LayoutKind.CHARGING_BAY,
+            parent_id="borne-recharge",
+            access_side=AccessSide.SOUTH,
+            x_m=51,
+            y_m=34,
+            length_m=5,
+            width_m=6,
+        ),
     )
     layout = SiteLayout(
         schema_version="1",
@@ -40,27 +107,30 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
                 id="reception",
                 kind=LayoutKind.RECEIVING,
                 x_m=0.8,
-                y_m=2,
-                length_m=3,
-                width_m=22,
+                y_m=1,
+                length_m=3.2,
+                width_m=30,
             ),
             LayoutElement(
                 id="expedition",
                 kind=LayoutKind.DISPATCH,
-                x_m=37.1,
-                y_m=2,
-                length_m=2.1,
-                width_m=22,
+                x_m=36.0,
+                y_m=1,
+                length_m=20.1,
+                width_m=30,
             ),
             LayoutElement(
                 id="filmage",
                 kind=LayoutKind.WRAPPING,
-                x_m=36.15,
-                y_m=6,
-                length_m=0.85,
-                width_m=0.9,
+                x_m=36.08,
+                y_m=11.0,
+                length_m=20.02,
+                width_m=5.0,
             ),
             *storage,
+            *receiving_lanes,
+            *dispatch_lanes,
+            *charging,
         ),
     )
     rack = RackParameters(
@@ -80,8 +150,8 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
         AisleDefinition(
             id=f"allee-{index + 1}",
             kind="internal",
-            start=Point(x_m=6, y_m=3.95 + 3 * index),
-            end=Point(x_m=34, y_m=3.95 + 3 * index),
+            start=Point(x_m=6, y_m=round(3.05 + 4.1 * index, 3)),
+            end=Point(x_m=34, y_m=round(3.05 + 4.1 * index, 3)),
             width_m=1.8,
         )
         for index in range(7)
@@ -90,8 +160,8 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
         AisleDefinition(
             id=identifier,
             kind="main",
-            start=Point(x_m=x, y_m=2),
-            end=Point(x_m=x, y_m=24),
+            start=Point(x_m=x, y_m=1),
+            end=Point(x_m=x, y_m=31),
             width_m=2,
         )
         for identifier, x in (("axe-ouest", 5), ("axe-est", 35))
@@ -140,7 +210,11 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
             height_m=0.7,
         ),
     )
-    assigned = {patterns[0].bays[2].id: "DEMO-A", patterns[0].bays[6].id: "DEMO-B"}
+    by_zone = {pattern.zone_id: pattern for pattern in patterns}
+    assigned = {
+        by_zone["racks-1-bas"].bays[2].id: "DEMO-A",
+        by_zone["racks-1-haut"].bays[6].id: "DEMO-B",
+    }
     order = StoreOrder(
         id="commande-demo",
         store="Magasin de démonstration",
@@ -170,7 +244,7 @@ def demo_scenario() -> tuple[TwinScenario, TwinParameters]:
         receiving_zone="reception",
         wrapping_zone="filmage",
         dispatch_zone="expedition",
-        start_1b=Point(x_m=6, y_m=4.4),
+        start_1b=Point(x_m=6, y_m=3.05),
         serpentine=SerpentineConfig(
             order=tuple(aisle.id for aisle in aisles), first_forward=True
         ),

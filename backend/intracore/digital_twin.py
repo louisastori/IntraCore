@@ -8,12 +8,30 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from intracore.aisles import AisleNetwork
+from intracore.aisles import AisleNetwork, Bounds
 from intracore.aisles import Point as MetricPoint
 from intracore.arm_kinematics import forward, inverse
 from intracore.bidirectional_navigation import route_for_category_five
+from intracore.collision_detection import fixed_obstacles
 from intracore.domain import Identifier, PositiveQuantity, SiteDefinition, VehiclePose
-from intracore.layout import LayoutElement, LayoutKind, SiteLayout
+from intracore.layout import AccessSide, LayoutElement, LayoutKind, SiteLayout
+from intracore.maneuvers import (
+    TimedPose,
+    access_heading,
+    along,
+    approach_options,
+    bay_bounds,
+    bearing,
+    center,
+    clear_poses,
+    follows_serpentine,
+    footprint_bounds,
+    maneuver_commands,
+    minimum_radius,
+    point,
+    reverse_exit_commands,
+    timed_poses,
+)
 from intracore.mobile_arm_coordination import pick_source
 from intracore.navigation_graph import NavEdge, Point, build_navigation_graph
 from intracore.order_route_optimization import (
@@ -31,7 +49,12 @@ from intracore.racks import RackBay, RackPattern
 from intracore.replenishment import plan_replenishment
 from intracore.robotic_arm import ArmModel, ArmSegment, Point3
 from intracore.serpentine_navigation import SerpentineConfig, SerpentineNavigation
+from intracore.simulation_defaults import (
+    PROVISIONAL_KINEMATICS_1B,
+    PROVISIONAL_KINEMATICS_5,
+)
 from intracore.store_orders import StoreOrder
+from intracore.vehicle_kinematics import normalize_heading
 
 type Phase = Literal[
     "receiving", "storage", "replenishment", "picking", "wrapping", "dispatch"
@@ -65,6 +88,7 @@ class TwinParameters(BaseModel):
     handling_ms: PositiveQuantity
     pick_ms: PositiveQuantity
     wrap_ms: PositiveQuantity
+    occupied_dock_bays: tuple[Identifier, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +113,8 @@ class TwinEvent(BaseModel):
     filled: RackLocation | None = None
     vacated: RackLocation | None = None
     arm: tuple[ArmSegment, ...] = ()
+    poses: tuple[TimedPose, ...] = ()
+    dock_bay_id: Identifier | None = None
 
 
 class TwinBlock(BaseModel):
@@ -140,9 +166,9 @@ def _distance(path: tuple[Point, ...]) -> float:
 def _edge_points(start: Point, edges: tuple[NavEdge, ...]) -> tuple[Point, ...]:
     path = [start]
     for edge in edges:
-        for point in edge.points:
-            if point != path[-1]:
-                path.append(point)
+        for location in edge.points:
+            if location != path[-1]:
+                path.append(location)
     return tuple(path)
 
 
@@ -159,6 +185,188 @@ class _Run:
         self.elapsed = 0
         self.five: Waypoint | None = None
         self.packing: PackingResult | None = None
+        self.obstacles = fixed_obstacles(scenario.layout, scenario.patterns)
+        self.building = Bounds.rectangle(
+            0, 0, scenario.site.dimensions.length_m, scenario.site.dimensions.width_m
+        )
+        self.charging_bays = tuple(
+            sorted(
+                (
+                    element
+                    for element in scenario.layout.elements
+                    if element.kind == LayoutKind.CHARGING_BAY
+                ),
+                key=lambda element: (element.x_m, element.id),
+            )
+        )
+        self.started_1b = False
+
+    def _charging_bay(self, actor: Vehicle) -> LayoutElement | None:
+        if not self.charging_bays:
+            return None
+        if actor == "5":
+            return self.charging_bays[0]
+        return (
+            self.charging_bays[1]
+            if len(self.charging_bays) >= 2
+            else self.charging_bays[0]
+        )
+
+    def _with_charging_departure(
+        self,
+        actor: Vehicle,
+        destination_path: tuple[Point, ...],
+        *,
+        allow_direct_target: bool = False,
+    ) -> tuple[tuple[Point, ...], tuple[TimedPose, ...]]:
+        bay = self._charging_bay(actor)
+        if bay is None or not destination_path:
+            return destination_path, ()
+        bay_center = center(bay)
+        vertical_mains = sorted(
+            (
+                aisle
+                for aisle in self.data.aisles.aisles
+                if aisle.definition.kind == "main" and not aisle.definition.horizontal()
+            ),
+            key=lambda aisle: aisle.definition.start.x_m,
+        )
+        if len(vertical_mains) >= 2:
+            low_x = vertical_mains[0].definition.start.x_m
+            high_x = vertical_mains[-1].definition.start.x_m
+            max_rack_y = max(
+                (
+                    box.max_y_m
+                    for box in self.obstacles.values()
+                    if box.min_x_m < high_x and box.max_x_m > low_x
+                ),
+                default=0.0,
+            )
+        else:
+            max_rack_y = max(
+                (box.max_y_m for box in self.obstacles.values()),
+                default=0.0,
+            )
+        corridor_y = round((max_rack_y + bay.y_m) / 2.0, 3)
+        axis_x = (
+            min(
+                (aisle.definition.start.x_m for aisle in vertical_mains),
+                key=lambda x: abs(x - destination_path[0][0]),
+            )
+            if vertical_mains
+            else destination_path[0][0]
+        )
+
+        speed = (
+            self.settings.speed_5_m_s if actor == "5" else self.settings.speed_1b_m_s
+        )
+        profile = (
+            PROVISIONAL_KINEMATICS_5 if actor == "5" else PROVISIONAL_KINEMATICS_1B
+        )
+        radius = minimum_radius(profile, "unladen")
+        if (
+            bay.access_side == AccessSide.SOUTH
+            and radius != float("inf")
+            and bay_center[1] - corridor_y - radius >= 0.0
+        ):
+            origin = VehiclePose(
+                x_m=bay_center[0],
+                y_m=bay_center[1],
+                heading_rad=access_heading(bay),
+            )
+            try:
+                rev_cmds = reverse_exit_commands(
+                    bay_center[1] - corridor_y - radius,
+                    1,
+                    profile,
+                    "unladen",
+                    250,
+                    speed_m_s=speed,
+                )
+            except ValueError:
+                rev_cmds = ()
+            if rev_cmds:
+                rev_frames = timed_poses(origin, rev_cmds, profile, 250)
+                mid_pose = rev_frames[-1].pose
+                mid_pt = point(mid_pose)
+                candidates: list[tuple[Point, ...]] = []
+                if allow_direct_target:
+                    target = destination_path[-1]
+                    targets = [target]
+                    if actor == "5":
+                        containing = next(
+                            (
+                                aisle
+                                for aisle in self.data.aisles.aisles
+                                if aisle.definition.kind == "internal"
+                                and aisle.definition.horizontal()
+                                and aisle.bounds.min_x_m
+                                <= target[0]
+                                <= aisle.bounds.max_x_m
+                                and aisle.bounds.min_y_m
+                                <= target[1]
+                                <= aisle.bounds.max_y_m
+                            ),
+                            None,
+                        )
+                        if containing is not None:
+                            centered = (target[0], containing.definition.start.y_m)
+                            if dist(centered, target) > 1e-6:
+                                targets.append(centered)
+                    direct_axes = [axis_x]
+                    if actor == "1B" and len(vertical_mains) >= 2:
+                        for aisle in vertical_mains:
+                            x_val = aisle.definition.start.x_m
+                            if x_val not in direct_axes:
+                                direct_axes.append(x_val)
+                    for goal in targets:
+                        for direct_x in direct_axes:
+                            candidates.append(
+                                (
+                                    mid_pt,
+                                    (direct_x, corridor_y),
+                                    (direct_x, goal[1]),
+                                    goal,
+                                )
+                            )
+                candidates.append((mid_pt, (axis_x, corridor_y), *destination_path))
+                for route in candidates:
+                    try:
+                        fwd_cmds = maneuver_commands(
+                            mid_pose,
+                            route,
+                            profile,
+                            "unladen",
+                            250,
+                            speed_m_s=speed,
+                        )
+                    except ValueError:
+                        continue
+                    combined = timed_poses(origin, (*rev_cmds, *fwd_cmds), profile, 250)
+                    if not clear_poses(
+                        combined, profile, self.building, self.obstacles
+                    ):
+                        continue
+                    if actor == "1B" and not follows_serpentine(
+                        combined,
+                        self.data.aisles,
+                        self.settings.serpentine.order,
+                        self.settings.serpentine.first_forward,
+                    ):
+                        continue
+                    return tuple(point(frame.pose) for frame in combined), combined
+
+        prefix = (
+            bay_center,
+            (bay_center[0], corridor_y),
+            (axis_x, corridor_y),
+            (axis_x, destination_path[0][1]),
+        )
+        merged: list[Point] = []
+        for location in (*prefix, *destination_path):
+            if not merged or dist(merged[-1], location) > 1e-6:
+                merged.append(location)
+        return tuple(merged), ()
 
     def zone(self, zone_id: str, kind: LayoutKind, phase: Phase) -> Point:
         zone = next(
@@ -184,11 +392,39 @@ class _Run:
         filled: RackLocation | None = None,
         vacated: RackLocation | None = None,
         arm: tuple[ArmSegment, ...] = (),
+        poses: tuple[TimedPose, ...] = (),
+        dock_bay_id: str | None = None,
     ) -> None:
         speed = (
             self.settings.speed_5_m_s if actor == "5" else self.settings.speed_1b_m_s
         )
-        travel = ceil(1000 * _distance(path) / speed)
+        if not poses and len(path) >= 3 and actor is not None:
+            angle = bearing(path[0], path[1])
+            origin = VehiclePose(x_m=path[0][0], y_m=path[0][1], heading_rad=angle)
+            profile = (
+                PROVISIONAL_KINEMATICS_5 if actor == "5" else PROVISIONAL_KINEMATICS_1B
+            )
+            try:
+                commands = maneuver_commands(
+                    origin, path, profile, "laden", 250, speed_m_s=speed
+                )
+            except ValueError:
+                commands = ()
+            if any(command.steering_rad for command in commands):
+                candidate = timed_poses(origin, commands, profile, 250)
+                if clear_poses(candidate, profile, self.building, self.obstacles) and (
+                    actor == "5"
+                    or follows_serpentine(
+                        candidate,
+                        self.data.aisles,
+                        self.settings.serpentine.order,
+                        self.settings.serpentine.first_forward,
+                    )
+                ):
+                    poses = candidate
+        if poses:
+            path = tuple(point(frame.pose) for frame in poses)
+        travel = poses[-1].elapsed_ms if poses else ceil(1000 * _distance(path) / speed)
         end = self.elapsed + travel + duration
         self.events.append(
             TwinEvent(
@@ -202,6 +438,8 @@ class _Run:
                 filled=filled,
                 vacated=vacated,
                 arm=arm,
+                poses=poses,
+                dock_bay_id=dock_bay_id,
             )
         )
         self.elapsed = end
@@ -276,13 +514,22 @@ class _Run:
                 self.five or receiving, receiving, "storage", forklift=True
             )
             delivery = self.travel(receiving, dock, "storage", forklift=True)
+            route = (*approach, *delivery[1:])
+            poses: tuple[TimedPose, ...] = ()
+            if self.five is None and self.charging_bays:
+                route, poses = self._with_charging_departure(
+                    "5",
+                    route,
+                    allow_direct_target=dock.point[1] <= receiving.point[1],
+                )
             self.event(
                 "storage",
-                (*approach, *delivery[1:]),
+                route,
                 self.settings.handling_ms,
                 actor="5",
                 sku=pallet.sku,
                 filled=location,
+                poses=poses,
             )
             locations[pallet.id] = location
             self.five = dock
@@ -323,14 +570,19 @@ class _Run:
                 self.five or receiving, pickup, "replenishment", forklift=True
             )
             to_target = self.travel(pickup, delivery, "replenishment", forklift=True)
+            route = (*to_pickup, *to_target[1:])
+            poses: tuple[TimedPose, ...] = ()
+            if self.five is None and self.charging_bays:
+                route, poses = self._with_charging_departure("5", route)
             self.event(
                 "replenishment",
-                (*to_pickup, *to_target[1:]),
+                route,
                 self.settings.handling_ms,
                 actor="5",
                 sku=choice.sku,
                 filled=choice.target,
                 vacated=choice.source,
+                poses=poses,
             )
             self.five = delivery
             locations = {**self.inventory.locations, choice.pallet_id: choice.target}
@@ -412,6 +664,14 @@ class _Run:
                 )
             arrived = plan.path.index(visit.point, path_index)
             approach = plan.path[path_index : arrived + 1]
+            approach_poses: tuple[TimedPose, ...] = ()
+            if not self.started_1b and self.charging_bays:
+                self.started_1b = True
+                approach, approach_poses = self._with_charging_departure(
+                    "1B",
+                    approach,
+                    allow_direct_target=True,
+                )
             for index, unit in enumerate(visit.unit_ids, start=1):
                 box = placed[unit]
                 origin = self.settings.deck_origin
@@ -431,6 +691,7 @@ class _Run:
                     sku=visit.sku,
                     vacated=target if index == pallet.quantity else None,
                     arm=forward(self.settings.arm, place[0]).segments,
+                    poses=approach_poses if index == 1 else (),
                 )
             path_index = arrived
         return plan.path[path_index:]
@@ -457,6 +718,20 @@ class _Run:
         )
         approach = self.prepare(wrapping)
         self.event("wrapping", approach, self.settings.wrap_ms, actor="1B")
+        bays = tuple(
+            sorted(
+                (
+                    zone
+                    for zone in self.data.layout.elements
+                    if zone.kind == LayoutKind.DOCK_BAY
+                    and zone.parent_id == self.settings.dispatch_zone
+                ),
+                key=lambda zone: zone.id,
+            )
+        )
+        if bays:
+            self.dispatch_maneuver(wrapping, bays)
+            return
         dispatch = closest_waypoint(
             self.data.aisles,
             self.zone(self.settings.dispatch_zone, LayoutKind.DISPATCH, "dispatch"),
@@ -466,6 +741,120 @@ class _Run:
             self.travel(wrapping, dispatch, "dispatch", forklift=False),
             self.settings.handling_ms,
             actor="1B",
+        )
+
+    def dispatch_maneuver(
+        self, wrapping: Waypoint, bays: tuple[LayoutElement, ...]
+    ) -> None:
+        deck = self.settings.pallet
+        offset_x = self.settings.deck_origin.x_m + deck.length_m / 2
+        offset_y = self.settings.deck_origin.y_m + deck.width_m / 2
+        base = PROVISIONAL_KINEMATICS_1B
+        geo = base.geometry
+        profile = base.model_copy(
+            update={
+                "geometry": geo.model_copy(
+                    update={
+                        "front_overhang_m": max(
+                            geo.front_overhang_m, offset_x + deck.length_m / 2
+                        ),
+                        "rear_overhang_m": max(
+                            geo.rear_overhang_m,
+                            -offset_x + deck.length_m / 2 - geo.wheelbase_m,
+                        ),
+                        "width_m": max(geo.width_m, 2 * abs(offset_y) + deck.width_m),
+                    }
+                )
+            }
+        )
+        wrapped = self.events[-1]
+        wrapping_point = wrapping.point
+        incoming = next(
+            (p for p in reversed(wrapped.path) if dist(p, wrapping_point) > 1e-6), None
+        )
+        # Pour un filmage sans trajet, reprendre le dernier trajet du même chariot.
+        if incoming is None:
+            incoming = next(
+                (
+                    p
+                    for event in reversed(self.events[:-1])
+                    if event.actor == "1B"
+                    for p in reversed(event.path)
+                    if dist(p, wrapping_point) > 1e-6
+                ),
+                None,
+            )
+        occupied = set(self.settings.occupied_dock_bays)
+        obstacles = self.obstacles | {
+            f"quai:{bay.id}": bay_bounds(bay) for bay in bays if bay.id in occupied
+        }
+        for bay in bays:
+            if bay.id in occupied:
+                continue
+            heading = normalize_heading(access_heading(bay) + pi)
+            pallet_center = center(bay)
+            service = along(
+                along(pallet_center, heading, -offset_x), heading + pi / 2, -offset_y
+            )
+            pose = VehiclePose(x_m=service[0], y_m=service[1], heading_rad=heading)
+            if not bay_bounds(bay).contains(footprint_bounds(profile, pose)):
+                continue
+            half_depth = (
+                bay.length_m
+                if bay.access_side in (AccessSide.WEST, AccessSide.EAST)
+                else bay.width_m
+            ) / 2
+            reverse_m = (
+                half_depth + geo.wheelbase_m + geo.rear_overhang_m + abs(offset_x) + 0.1
+            )
+            staging = along(service, heading, reverse_m)
+            current_heading = (
+                bearing(incoming, wrapping_point) if incoming is not None else heading
+            )
+            origin = VehiclePose(
+                x_m=wrapping_point[0],
+                y_m=wrapping_point[1],
+                heading_rad=current_heading,
+            )
+            for path in approach_options(
+                origin, staging, heading, minimum_radius(profile, "laden")
+            ):
+                try:
+                    commands = maneuver_commands(
+                        origin,
+                        path,
+                        profile,
+                        "laden",
+                        250,
+                        reverse_m=reverse_m,
+                        speed_m_s=self.settings.speed_1b_m_s,
+                    )
+                except ValueError:
+                    continue
+                poses = timed_poses(origin, commands, profile, 250)
+                if not clear_poses(
+                    poses, profile, self.building, obstacles
+                ) or not follows_serpentine(
+                    poses,
+                    self.data.aisles,
+                    self.settings.serpentine.order,
+                    self.settings.serpentine.first_forward,
+                ):
+                    continue
+                if dist(point(poses[-1].pose), service) > 1e-6:
+                    continue
+                self.event(
+                    "dispatch",
+                    path,
+                    self.settings.handling_ms,
+                    actor="1B",
+                    poses=poses,
+                    dock_bay_id=bay.id,
+                )
+                return
+        raise _Blocked(
+            "dispatch",
+            "Aucun emplacement de quai libre et accessible en marche arrière.",
         )
 
 

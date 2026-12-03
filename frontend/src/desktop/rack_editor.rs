@@ -1,4 +1,4 @@
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Ui};
 
 use super::form::{field, meters};
 use crate::layout::{LayoutKind, SiteLayout};
@@ -119,41 +119,74 @@ impl RackWorkspace {
         self.pending.is_some() || self.editor.is_some()
     }
 
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.form != editor.original)
+    }
+
+    pub fn close(&mut self) {
+        if self.editor.take().is_some() {
+            self.pending = None;
+        }
+    }
+
+    pub fn save(&mut self) -> Option<RackRequest> {
+        let editor = self.editor.as_mut()?;
+        let operation = editor.operation(false)?;
+        self.begin(operation)
+    }
+
     pub fn preview(&self) -> Option<&RackPattern> {
         self.editor.as_ref()?.visible_preview()
     }
 
-    pub fn show(&mut self, context: &Context, plan: &SiteLayout) -> Option<RackRequest> {
+    pub fn show(&mut self, ui: &mut Ui, plan: &SiteLayout) -> Option<RackRequest> {
         let editor = self.editor.as_mut()?;
-        match editor.show(context, plan, &self.patterns, self.pending.is_some())? {
-            RackEditorAction::Request(operation) => self.begin(operation),
-            RackEditorAction::Close => {
-                self.editor = None;
-                None
-            }
-        }
+        let operation = editor.show(ui, plan, &self.patterns, self.pending.is_some())?;
+        self.begin(operation)
     }
 }
 
 struct RackEditor {
     zone_id: String,
     form: RackForm,
+    original: RackForm,
     preview: Option<RackPattern>,
     error: Option<String>,
 }
 
-enum RackEditorAction {
-    Request(RackOperation),
-    Close,
-}
-
 impl RackEditor {
     fn new(zone_id: &str, saved: Option<&RackPattern>) -> Self {
+        let form = RackForm::new(saved.map(|pattern| &pattern.parameters));
         Self {
             zone_id: zone_id.to_owned(),
-            form: RackForm::new(saved.map(|pattern| &pattern.parameters)),
+            original: form.clone(),
+            form,
             preview: None,
             error: None,
+        }
+    }
+
+    fn operation(&mut self, preview: bool) -> Option<RackOperation> {
+        self.preview = None;
+        match self.form.parameters() {
+            Ok(parameters) if preview => {
+                Some(RackOperation::Preview(self.zone_id.clone(), parameters))
+            }
+            Ok(parameters) => Some(RackOperation::Save(self.zone_id.clone(), parameters)),
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
         }
     }
 
@@ -164,83 +197,58 @@ impl RackEditor {
 
     fn show(
         &mut self,
-        context: &Context,
+        ui: &mut Ui,
         plan: &SiteLayout,
         patterns: &[RackPattern],
         pending: bool,
-    ) -> Option<RackEditorAction> {
+    ) -> Option<RackOperation> {
         let mut action = None;
-        egui::Window::new("Implantation des racks")
-            .default_width(345.0)
-            .default_pos(egui::pos2(32.0, 170.0))
-            .collapsible(false)
-            .show(context, |ui| {
-                ui.add_enabled_ui(!pending, |ui| {
-                    let mut zone = self.zone_id.clone();
-                    egui::ComboBox::from_id_salt("rack-zone")
-                        .selected_text(&zone)
-                        .show_ui(ui, |ui| {
-                            for candidate in &plan.elements {
-                                if candidate.kind == LayoutKind::RackArea {
-                                    ui.selectable_value(
-                                        &mut zone,
-                                        candidate.id.clone(),
-                                        &candidate.id,
-                                    );
-                                }
-                            }
-                        });
-                    let saved = patterns.iter().find(|pattern| pattern.zone_id == zone);
-                    if zone != self.zone_id {
-                        *self = Self::new(&zone, saved);
+        ui.add_enabled_ui(!pending, |ui| {
+            let mut zone = self.zone_id.clone();
+            egui::ComboBox::from_id_salt("rack-zone")
+                .selected_text(&zone)
+                .show_ui(ui, |ui| {
+                    for candidate in &plan.elements {
+                        if candidate.kind == LayoutKind::RackArea {
+                            ui.selectable_value(&mut zone, candidate.id.clone(), &candidate.id);
+                        }
                     }
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height(280.0)
-                        .show(ui, |ui| {
-                            self.form.show(ui);
-                        });
-                    if let Some(preview) = self.visible_preview() {
-                        ui.label(format!("Aperçu de {} travée(s)", preview.bays.len()));
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        let preview = ui.button("Prévisualiser").clicked();
-                        let save = ui.button("Enregistrer les racks").clicked();
-                        if preview || save {
-                            self.preview = None;
-                            match self.form.parameters() {
-                                Ok(parameters) => {
-                                    let operation = if preview {
-                                        RackOperation::Preview(self.zone_id.clone(), parameters)
-                                    } else {
-                                        RackOperation::Save(self.zone_id.clone(), parameters)
-                                    };
-                                    action = Some(RackEditorAction::Request(operation));
-                                }
-                                Err(error) => self.error = Some(error),
-                            }
-                        }
-                        if saved.is_some() && ui.button("Retirer les racks").clicked() {
-                            action = Some(RackEditorAction::Request(RackOperation::Remove(
-                                self.zone_id.clone(),
-                            )));
-                        }
-                        if ui.button("Fermer").clicked() {
-                            action = Some(RackEditorAction::Close);
-                        }
-                    });
                 });
-                if pending {
-                    ui.label("Calcul des racks…");
+            let saved = patterns.iter().find(|pattern| pattern.zone_id == zone);
+            if zone != self.zone_id {
+                *self = Self::new(&zone, saved);
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    self.form.show(ui);
+                });
+            if let Some(preview) = self.visible_preview() {
+                ui.label(format!("Aperçu de {} travée(s)", preview.bays.len()));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let preview = ui.button("Prévisualiser").clicked();
+                let save = ui.button("Enregistrer les racks").clicked();
+                if preview || save {
+                    action = self.operation(preview);
                 }
-                if let Some(error) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
+                if saved.is_some() && ui.button("Retirer les racks").clicked() {
+                    action = Some(RackOperation::Remove(self.zone_id.clone()));
                 }
             });
+        });
+        if pending {
+            ui.label("Calcul des racks…");
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(egui::Color32::from_rgb(255, 180, 171), error);
+        }
         action
     }
 }
 
+#[derive(Clone, PartialEq)]
 struct RackForm {
     orientation: RackOrientation,
     rows: String,

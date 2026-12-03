@@ -14,17 +14,19 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from intracore.aisles import Point
+from intracore.aisles import Point, build_network
+from intracore.collision_detection import fixed_obstacles
 from intracore.digital_twin import ReceivingAssignment, TwinParameters
-from intracore.domain import VehicleCategory
+from intracore.domain import VehicleCategory, VehicleState
 from intracore.pallet_inventory import RackLocation
 from intracore.pallet_packing import Deck
 from intracore.robotic_arm import ArmModel, JointLimit, Point3
 from intracore.serpentine_navigation import SerpentineConfig
+from intracore.serpentine_patrol import SerpentinePatrol
+from intracore.simulation_defaults import patrol_commands
 from intracore.storage import write_json_atomic
 from intracore.vehicle_kinematics import (
     KinematicGeometry,
-    MotionCommand,
     MotionLimits,
     SteeredAxle,
     VehicleKinematics,
@@ -101,7 +103,7 @@ def _twin_parameters(
         wrapping_zone="filmage",
         dispatch_zone="expedition",
         start_1b=Point(
-            x_m=round(first.start.x_m + 0.5, 3),
+            x_m=round(first.start.x_m, 3),
             y_m=round(first.start.y_m, 3),
         ),
         serpentine=SerpentineConfig(
@@ -394,48 +396,50 @@ def build_traffic_profiles(scenario: SiteScenario) -> dict[str, dict[str, Any]]:
     }
 
 
+def _build_patrol(scenario: SiteScenario, step_ms: int) -> SerpentinePatrol:
+    profiles = {
+        vehicle.id: (
+            KINEMATICS_1B
+            if vehicle.category == VehicleCategory.CATEGORY_1B
+            else KINEMATICS_5
+        )
+        for vehicle in scenario.vehicles
+    }
+    network = build_network(
+        scenario.site, scenario.aisle_plan, scenario.layout, scenario.patterns
+    )
+    obstacles = fixed_obstacles(scenario.layout, scenario.patterns)
+    return SerpentinePatrol(
+        scenario.site,
+        network,
+        obstacles,
+        profiles,
+        step_ms=step_ms,
+        layout=scenario.layout,
+    )
+
+
 def _commands_for_tick(
     scenario: SiteScenario,
+    patrol: SerpentinePatrol,
     snapshot_vehicles: list[dict[str, Any]],
     directions: dict[str, float],
+    blocked: set[str],
 ) -> dict[str, dict[str, Any]]:
-    length_m = scenario.site.dimensions.length_m
-    width_m = scenario.site.dimensions.width_m
-    dock = round(length_m * 0.1, 3)
-    min_x = dock + 3.0
-    max_x = length_m - dock - 3.5
-    min_y = 2.0
-    max_y = width_m - 3.0
-
-    commands: dict[str, dict[str, Any]] = {}
-    for vehicle in snapshot_vehicles:
-        vid = str(vehicle["id"])
-        category = str(vehicle["category"])
-        pose = vehicle["pose"]
-        direction = directions.get(vid, 1.0)
-        if category == "1B":
-            x_m = float(pose["x_m"])
-            if x_m >= max_x:
-                direction = -1.0
-            elif x_m <= min_x:
-                direction = 1.0
-            directions[vid] = direction
-            speed = 1.2 if direction > 0 else -0.9
-            commands[vid] = MotionCommand(
-                speed_m_s=speed, steering_rad=0.0, load="laden"
-            ).model_dump(mode="json")
-        else:
-            y_m = float(pose["y_m"])
-            if y_m >= max_y:
-                direction = -1.0
-            elif y_m <= min_y:
-                direction = 1.0
-            directions[vid] = direction
-            speed = 1.4 if direction > 0 else -1.1
-            commands[vid] = MotionCommand(
-                speed_m_s=speed, steering_rad=0.0, load="unladen"
-            ).model_dump(mode="json")
-    return commands
+    vehicles = tuple(VehicleState.model_validate(item) for item in snapshot_vehicles)
+    patrol_cmds = patrol.commands(vehicles)
+    free_vehicles = tuple(
+        vehicle
+        for vehicle in vehicles
+        if vehicle.category != VehicleCategory.CATEGORY_1B
+        and vehicle.id not in patrol_cmds
+    )
+    commands = patrol_commands(scenario.site, free_vehicles, directions, blocked)
+    commands.update(patrol_cmds)
+    return {
+        vehicle_id: command.model_dump(mode="json")
+        for vehicle_id, command in commands.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -458,6 +462,7 @@ def drive_traffic_in_client(
     """Exécute une session de trafic contrôlée sur TestClient et retourne son bilan."""
     site_id = scenario.site.id
     profiles = build_traffic_profiles(scenario)
+    patrol = _build_patrol(scenario, step_ms)
     opened = client.post(
         f"/api/v1/sites/{site_id}/simulation",
         json={"step_ms": step_ms, "traffic_enabled": True, "profiles": profiles},
@@ -474,11 +479,14 @@ def drive_traffic_in_client(
     }
     current_vehicles = data["frame"]["snapshot"]["vehicles"]
     directions: dict[str, float] = {}
+    blocked_ids: set[str] = set()
     accepted = 0
     blocked = 0
 
     for tick in range(steps):
-        commands = _commands_for_tick(scenario, current_vehicles, directions)
+        commands = _commands_for_tick(
+            scenario, patrol, current_vehicles, directions, blocked_ids
+        )
         step_resp = client.post(
             f"/api/v1/sites/{site_id}/simulation/step",
             json={
@@ -496,11 +504,16 @@ def drive_traffic_in_client(
             raise RuntimeError(f"Lecture supervision échouée pour {site_id}.")
         sup_data = supervision.json()
         current_vehicles = sup_data["frame"]["snapshot"]["vehicles"]
+        accepted_ids: set[str] = set()
+        blocked_ids = set()
         for path in sup_data["paths"]:
             if path["accepted"]:
                 accepted += 1
+                accepted_ids.add(str(path["vehicle_id"]))
             else:
                 blocked += 1
+                blocked_ids.add(str(path["vehicle_id"]))
+        patrol.update(accepted_ids)
 
     moved = sum(
         1
@@ -550,10 +563,12 @@ def drive_traffic_http(
     active: list[
         tuple[
             SiteScenario,
+            SerpentinePatrol,
             str,
             int,
             list[dict[str, Any]],
             dict[str, float],
+            set[str],
             dict[str, tuple[float, float]],
             list[int],
         ]
@@ -583,7 +598,17 @@ def drive_traffic_http(
         vehicles = opened["frame"]["snapshot"]["vehicles"]
         initial = {v["id"]: (v["pose"]["x_m"], v["pose"]["y_m"]) for v in vehicles}
         active.append(
-            (scenario, str(opened["session_id"]), 0, vehicles, {}, initial, [0, 0])
+            (
+                scenario,
+                _build_patrol(scenario, step_ms),
+                str(opened["session_id"]),
+                0,
+                vehicles,
+                {},
+                set(),
+                initial,
+                [0, 0],
+            )
         )
 
     tick_count = 0
@@ -591,15 +616,19 @@ def drive_traffic_http(
         while steps is None or tick_count < steps:
             for index, (
                 scenario,
+                patrol,
                 session_id,
                 tick,
                 vehicles,
                 directions,
+                blocked_ids,
                 initial,
                 stats,
             ) in enumerate(active):
                 sid = scenario.site.id
-                commands = _commands_for_tick(scenario, vehicles, directions)
+                commands = _commands_for_tick(
+                    scenario, patrol, vehicles, directions, blocked_ids
+                )
                 _http_json(
                     "POST",
                     f"{root}/api/v1/sites/{sid}/simulation/step",
@@ -613,14 +642,24 @@ def drive_traffic_http(
                     "GET", f"{root}/api/v1/sites/{sid}/simulation/supervision"
                 )
                 new_vehicles = sup["frame"]["snapshot"]["vehicles"]
+                accepted_ids: set[str] = set()
+                next_blocked: set[str] = set()
                 for path in sup["paths"]:
-                    stats[0 if path["accepted"] else 1] += 1
+                    if path["accepted"]:
+                        stats[0] += 1
+                        accepted_ids.add(str(path["vehicle_id"]))
+                    else:
+                        stats[1] += 1
+                        next_blocked.add(str(path["vehicle_id"]))
+                patrol.update(accepted_ids)
                 active[index] = (
                     scenario,
+                    patrol,
                     session_id,
                     tick + 1,
                     new_vehicles,
                     directions,
+                    next_blocked,
                     initial,
                     stats,
                 )
@@ -643,5 +682,5 @@ def drive_traffic_http(
                 if (v["pose"]["x_m"], v["pose"]["y_m"]) != initial[v["id"]]
             ),
         )
-        for scenario, session_id, tick, vehicles, _, initial, stats in active
+        for scenario, _, session_id, tick, vehicles, _, _, initial, stats in active
     ]

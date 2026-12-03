@@ -19,6 +19,11 @@ from intracore.rack_storage import protect_stock
 from intracore.site_management import SnapshotFile
 from intracore.storage import write_json_atomic
 from intracore.store_orders import OrderFiles, SiteOrders
+from intracore.traffic_scenarios import (
+    TrafficScenario,
+    TrafficScenarioFiles,
+    TrafficScenarioList,
+)
 from tests.environments.scenarios import SCHEMA_DEFAULT, SEED, EnvironmentDataset
 from tests.environments.simulation_driver import (
     OrderSimulationSummary,
@@ -32,9 +37,16 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def resolve_default_intracore_exe() -> Path:
     """Sélectionne l’exécutable IntraCore.exe le plus récent sous dist/."""
     dist_dir = REPO_ROOT / "dist"
+
+    def _bundle_mtime(exe_path: Path) -> float:
+        backend_exe = exe_path.parent / "backend" / "IntraCoreBackend.exe"
+        if backend_exe.is_file():
+            return max(exe_path.stat().st_mtime, backend_exe.stat().st_mtime)
+        return exe_path.stat().st_mtime
+
     candidates = sorted(
         (path for path in dist_dir.glob("*/IntraCore.exe") if path.is_file()),
-        key=lambda path: (path.stat().st_mtime, path.parent.name),
+        key=lambda path: (_bundle_mtime(path), path.parent.name),
         reverse=True,
     )
     if candidates:
@@ -304,7 +316,12 @@ def _render_launcher_cmd(intracore_exe: Path) -> bytes:
             "@echo off",
             "chcp 65001 >nul",
             "setlocal",
-            'set "INTRACORE_STATE_FILE=%~dp0backend\\sites-v1.json"',
+            'if exist "%~dp0backend-manoeuvres\\sites-v1.json" (',
+            '    set "INTRACORE_STATE_FILE=%~dp0backend-manoeuvres\\sites-v1.json"',
+            ") else (",
+            '    set "INTRACORE_STATE_FILE=%~dp0backend\\sites-v1.json"',
+            ")",
+            'set "INTRACORE_OPEN_BACKEND=1"',
             f'set "INTRACORE_EXE={resolved}"',
             'if not exist "%INTRACORE_EXE%" (',
             '    echo Executable IntraCore introuvable : "%INTRACORE_EXE%"',
@@ -325,7 +342,11 @@ def _render_traffic_cmd() -> bytes:
             "@echo off",
             "chcp 65001 >nul",
             "setlocal",
-            'set "INTRACORE_STATE_FILE=%~dp0backend\\sites-v1.json"',
+            'if exist "%~dp0backend-manoeuvres\\sites-v1.json" (',
+            '    set "INTRACORE_STATE_FILE=%~dp0backend-manoeuvres\\sites-v1.json"',
+            ") else (",
+            '    set "INTRACORE_STATE_FILE=%~dp0backend\\sites-v1.json"',
+            ")",
             f'set "BACKEND_DIR={backend_dir}"',
             "echo Demarrage du backend IntraCore sur http://127.0.0.1:8000 ...",
             'start "IntraCore Backend Test" /D "%BACKEND_DIR%" cmd /k uv run --locked uvicorn intracore.main:app --host 127.0.0.1 --port 8000',
@@ -418,7 +439,21 @@ def write_backend_environment(
 
     pallet_files = PalletFiles(state_path)
     order_files = OrderFiles(state_path)
+    scenario_files = TrafficScenarioFiles(state_path)
     for scenario in env.sites:
+        if scenario.template == "complet":
+            scenario_files.save(
+                TrafficScenarioList(
+                    site_id=scenario.site.id,
+                    scenarios=(
+                        TrafficScenario(
+                            id="trafic",
+                            label="Circulation flotte",
+                            max_ticks=48,
+                        ),
+                    ),
+                )
+            )
         inventory = scenario.inventory
         pallet_files.save(inventory)
         protect_stock(scenario.site, scenario.patterns, pallet_files)

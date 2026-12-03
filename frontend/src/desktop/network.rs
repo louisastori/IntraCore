@@ -7,12 +7,11 @@ use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use crate::aisles::AisleNetwork;
 use crate::domain::WarehouseSnapshot;
-use crate::fleet_telemetry::FleetTelemetry;
+use crate::fleet_telemetry::{FleetTelemetry, TrafficScenarios};
 use crate::guided_site::{GuidedSitePreview, GuidedSiteRequest};
 use crate::layout::SiteLayout;
 use crate::orders::SiteOrders;
 use crate::transport::{SiteCommand, WarehouseClient};
-use crate::twin_replay::TwinReplay;
 use crate::validation::ValidationReport;
 use crate::vehicle_catalog::VehicleProfile;
 
@@ -21,7 +20,7 @@ use super::catalog_panel::{CatalogOperation, CatalogRequest};
 use super::launcher::BackendTarget;
 use super::rack_editor::{RackOperation, RackRequest, RackResult};
 use super::supervision_monitor::{SupervisionOperation, SupervisionRequest};
-use super::twin_panel::{TwinOrdersRequest, TwinSimulationRequest, TwinTarget};
+use super::twin_panel::{TwinOrdersRequest, TwinResult, TwinSimulationRequest, TwinTarget};
 use super::validation_report::ValidationRequest;
 
 pub enum BackendEvent {
@@ -70,10 +69,11 @@ pub enum BackendEvent {
     TwinOrders {
         sequence: u64,
         result: Result<SiteOrders, String>,
+        traffic: Result<TrafficScenarios, String>,
     },
     Twin {
         sequence: u64,
-        result: Result<Box<TwinReplay>, String>,
+        result: Result<TwinResult, String>,
     },
 }
 
@@ -264,6 +264,17 @@ async fn handle_commands(
                         .step_autopilot(&request.site_id, session_id)
                         .await
                         .map(Some),
+                    SupervisionOperation::EndShift(session_id) => client
+                        .end_shift(&request.site_id, session_id)
+                        .await
+                        .map(Some),
+                    SupervisionOperation::ReleaseCharging {
+                        session_id,
+                        vehicle_id,
+                    } => client
+                        .release_charging(&request.site_id, session_id, vehicle_id)
+                        .await
+                        .map(Some),
                     SupervisionOperation::StopSession(session_id) => client
                         .stop_simulation(&request.site_id, session_id)
                         .await
@@ -275,20 +286,38 @@ async fn handle_commands(
                     result,
                 }
             }
-            BackendCommand::LoadTwinOrders(request) => BackendEvent::TwinOrders {
-                sequence: request.sequence,
-                result: client.fetch_orders(&request.site_id).await,
-            },
+            BackendCommand::LoadTwinOrders(request) => {
+                let (result, traffic) = tokio::join!(
+                    client.fetch_orders(&request.site_id),
+                    client.fetch_traffic_scenarios(&request.site_id)
+                );
+                BackendEvent::TwinOrders {
+                    sequence: request.sequence,
+                    result,
+                    traffic,
+                }
+            }
             BackendCommand::SimulateOrder(request) => {
                 let result = match request.target {
-                    TwinTarget::Demo => client.simulate_demo().await,
-                    TwinTarget::SiteOrder { site_id, order_id } => {
-                        client.simulate_site_order(&site_id, &order_id).await
-                    }
+                    TwinTarget::Demo => client
+                        .simulate_demo()
+                        .await
+                        .map(|replay| TwinResult::Order(Box::new(replay))),
+                    TwinTarget::SiteOrder { site_id, order_id } => client
+                        .simulate_site_order(&site_id, &order_id)
+                        .await
+                        .map(|replay| TwinResult::Order(Box::new(replay))),
+                    TwinTarget::Traffic {
+                        site_id,
+                        scenario_id,
+                    } => client
+                        .replay_traffic(&site_id, &scenario_id)
+                        .await
+                        .map(TwinResult::Traffic),
                 };
                 BackendEvent::Twin {
                     sequence: request.sequence,
-                    result: result.map(Box::new),
+                    result,
                 }
             }
             BackendCommand::LoadCatalog(request) => {
