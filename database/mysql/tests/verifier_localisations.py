@@ -58,6 +58,7 @@ WHERE l.allee_id IS NULL;
 SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index)
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = 'localisations_articles'
+  AND index_name IN ('PRIMARY', 'ix_localisation_sku')
 GROUP BY index_name ORDER BY index_name;
 """),
         "ix_localisation_sku\tsku,allee_id\nPRIMARY\tallee_id,sku",
@@ -80,7 +81,7 @@ ORDER BY ordinal_position;
     verifier(
         mysql.executer(f"""
 {CREER_ARTICLE}
-INSERT INTO localisations_articles VALUES (3,'{SKU}');
+INSERT INTO localisations_articles (allee_id,sku) VALUES (3,'{SKU}');
 {migration}
 SELECT COUNT(*) FROM localisations_articles WHERE allee_id = 3 AND sku = '{SKU}';
 SELECT COUNT(*) FROM localisations_articles;
@@ -92,12 +93,14 @@ DELETE FROM articles WHERE sku = '{SKU}';
 
 
 def verifier_contraintes(mysql: MySQL) -> None:
-    affectation = f"INSERT INTO localisations_articles VALUES (3,'{SKU}');"
+    affectation = (
+        f"INSERT INTO localisations_articles (allee_id,sku) VALUES (3,'{SKU}');"
+    )
     preparation = f"START TRANSACTION;\n{CREER_ARTICLE}\n{affectation}"
     verifier(
         mysql.executer(f"""
 {preparation}
-INSERT INTO localisations_articles VALUES (4,'{SKU}');
+INSERT INTO localisations_articles (allee_id,sku) VALUES (4,'{SKU}');
 {CREER_TRAVEE}
 INSERT INTO travees VALUES (990002,'nord',3,'test-localisation-2','sud','{SKU}',18,11,2.4,0.9);
 SELECT COUNT(*) FROM localisations_articles WHERE sku = '{SKU}';
@@ -108,8 +111,14 @@ ROLLBACK;
     )
     refus = [
         (affectation, 1062),
-        (f"INSERT INTO localisations_articles VALUES (990001,'{SKU}');", 1452),
-        ("INSERT INTO localisations_articles VALUES (3,'SKU-INCONNU');", 1452),
+        (
+            f"INSERT INTO localisations_articles (allee_id,sku) VALUES (990001,'{SKU}');",
+            1452,
+        ),
+        (
+            "INSERT INTO localisations_articles (allee_id,sku) VALUES (3,'SKU-INCONNU');",
+            1452,
+        ),
         (CREER_TRAVEE.replace(",3,", ",4,"), 1452),
         (CREER_TRAVEE.replace("'nord',3,", "'centre',3,"), 1452),
         (f"{CREER_TRAVEE}\nUPDATE travees SET allee_id = 4 WHERE id = 990001;", 1452),
@@ -126,7 +135,7 @@ def verifier_recherche(mysql: MySQL) -> None:
     preparation = f"""
 START TRANSACTION;
 {CREER_ARTICLE}
-INSERT INTO localisations_articles VALUES (3,'{SKU}'), (4,'{SKU}'), (5,'{SKU}'), (9,'{SKU}');
+INSERT INTO localisations_articles (allee_id,sku) VALUES (3,'{SKU}'), (4,'{SKU}'), (5,'{SKU}'), (9,'{SKU}');
 {CREER_TRAVEE}
 INSERT INTO travees VALUES
     (990002,'nord',4,'test-localisation-2','sud','{SKU}',25,11,2.4,0.9),
