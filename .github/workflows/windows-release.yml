@@ -1,0 +1,117 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  eligibility:
+    name: Check release tag
+    runs-on: ubuntu-24.04
+    outputs:
+      eligible: ${{ steps.tag.outputs.eligible }}
+    steps:
+      - name: Check out tag and main history
+        if: github.event_name == 'push' && github.event.created && !github.event.deleted
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Evaluate the version and revision
+        if: github.event_name == 'push' && github.event.created && !github.event.deleted
+        id: tag
+        shell: bash
+        run: |
+          eligible=$(python3 -m scripts.windows_release --tag "$GITHUB_REF_NAME" --revision "$GITHUB_SHA")
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: Quality checks for the bundle
+    needs: eligibility
+    if: github.event_name == 'workflow_dispatch' || needs.eligibility.outputs.eligible == 'true'
+    uses: ./.github/workflows/quality.yml
+
+  package:
+    name: Build and verify Windows x64 ZIP
+    needs: quality
+    runs-on: windows-2025
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Check out tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.13.10'
+          enable-cache: false
+
+      - name: Install Python
+        working-directory: backend
+        run: uv python install
+
+      - name: Build portable Windows package
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -OutputDirectory dist/IntraCore
+
+      - name: Verify the extracted package and write its checksum
+        shell: pwsh
+        run: uv run --project backend --locked python -m scripts.windows_bundle dist/IntraCore-Windows-x64.zip
+
+      - name: Run packaging and publication tests
+        shell: pwsh
+        env:
+          INTRACORE_TEST_ZIP: ${{ github.workspace }}/dist/IntraCore-Windows-x64.zip
+        run: uv run --project backend --locked python -m unittest discover -s scripts/tests -v
+
+      - name: Upload the verified ZIP and checksum
+        id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: IntraCore-Windows-x64-${{ github.run_attempt }}
+          path: |
+            dist/IntraCore-Windows-x64.zip
+            dist/IntraCore-Windows-x64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish stable Windows release
+    needs: [eligibility, package]
+    if: github.event_name == 'push' && needs.eligibility.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag and main history again
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the verified artifact from this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: verified-windows
+
+      - name: Publish the verified files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.windows_release --tag "$GITHUB_REF_NAME" --revision "$GITHUB_SHA" --publish-from verified-windows

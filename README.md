@@ -114,12 +114,34 @@ Depuis un poste de développement Windows x64 avec les prérequis Python et Rust
 
 Le [workflow Quality checks](.github/workflows/quality.yml) se déclenche sur les pull requests vers `main` et les pushes sur `main`. Dans l’onglet **Checks** d’une pull request ou **Actions** du dépôt, ouvrir le job en échec et sélectionner l’étape signalée pour voir son journal.
 
-**Backend Python** exécute les commandes de la section Backend Python depuis `backend/`. **Frontend Rust** exécute la compilation et les commandes de contrôle de la section Frontend Rust depuis `frontend/`. Pour reproduire un échec, exécuter la commande du journal depuis le dossier indiqué. Si `--locked` signale un décalage, vérifier que la modification du manifeste est accompagnée du fichier de verrouillage correspondant.
+**Backend Python** exécute les commandes de la section Backend Python depuis `backend/`. **Frontend Rust** exécute la compilation et les commandes de contrôle de la section Frontend Rust depuis `frontend/`. **OpenSpec validation** vérifie les spécifications et les changements avec `npx --yes --package @fission-ai/openspec@2.2.0 openspec validate --all --strict` à la racine du dépôt. Pour reproduire un échec, exécuter la commande du journal depuis le dossier indiqué. Si `--locked` signale un décalage, vérifier que la modification du manifeste est accompagnée du fichier de verrouillage correspondant.
 
 Pour vérifier la syntaxe du workflow, installer actionlint et lancer la commande suivante depuis la racine du dépôt. [Installation d’actionlint](https://github.com/rhysd/actionlint/blob/main/docs/install.md#winget)
 
 ```powershell
-actionlint .github/workflows/quality.yml
+actionlint
+```
+
+### Livraison Windows sur GitHub
+
+Dans **Actions → Windows release → Run workflow**, choisir la branche et lancer l’assemblage d’essai. Après réussite des contrôles, télécharger l’artefact dont le nom commence par **IntraCore-Windows-x64** et extraire son contenu pour obtenir `IntraCore-Windows-x64.zip` et le fichier `.sha256` associé. [Workflow Windows release](.github/workflows/windows-release.yml)
+
+Pour livrer une version, créer un nouveau tag stable sur la révision voulue de `main` et pousser ce tag. Remplacer `vX.Y.Z` par le numéro de version retenu.
+
+```powershell
+git fetch origin main
+git tag -a vX.Y.Z origin/main -m "IntraCore vX.Y.Z"
+git push origin refs/tags/vX.Y.Z
+```
+
+GitHub publie le ZIP vérifié et son empreinte dans **Releases**. En cas d’échec de la publication, relancer le job de publication depuis la même exécution pour réutiliser l’artefact testé. Si un fichier déjà publié diffère, le job signale la divergence et conserve le fichier existant.
+
+Pour vérifier l’archive téléchargée, placer les deux fichiers dans le même dossier puis exécuter la commande PowerShell suivante depuis ce dossier. Le script s’arrête si les empreintes diffèrent.
+
+```powershell
+$attendue = (Get-Content -Raw -LiteralPath 'IntraCore-Windows-x64.zip.sha256').Trim().Split()[0]
+$obtenue = (Get-FileHash -Algorithm SHA256 -LiteralPath 'IntraCore-Windows-x64.zip').Hash
+if ($attendue -ne $obtenue) { throw 'Empreinte SHA-256 différente.' }
 ```
 
 ## Périmètre actuel
